@@ -1,7 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Base -->
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
-    <color name="primary">#FF1976D2</color>
-    <color name="primary_dark">#FF0D47A1</color>
+
+    <!-- === DESIGN SYSTEM TOKENS (shared with Desktop WinForms) === -->
+    <!-- Brand / Primary -->
+    <color name="tech_blue">#FF1D5CE5</color>
+    <color name="tech_blue_hover">#FF1A52D1</color>
+    <color name="tech_blue_light">#FFDCE8FD</color>
+    <color name="tech_blue_xlight">#FFEEF4FF</color>
+
+    <!-- Semantic -->
+    <color name="danger_red">#FFDC2626</color>
+    <color name="danger_red_light">#FFFEE2E2</color>
+    <color name="success_green">#FF10B981</color>
+    <color name="success_green_dark">#FF059669</color>
+    <color name="success_green_light">#FFDCFCE7</color>
+    <color name="warn_amber">#FFF59E0B</color>
+    <color name="warn_amber_light">#FFFEF3C7</color>
+
+    <!-- Surface & Background -->
+    <color name="bg_canvas">#FFEBF2FC</color>
+    <color name="card_surface">#FFFFFFFF</color>
+    <color name="card_surface_glass">#F5FFFFFF</color>
+    <color name="surface_subtle">#FFF8FAFC</color>
+    <color name="overlay_dark">#CC000000</color>
+
+    <!-- Typography -->
+    <color name="text_heading">#FF0F172A</color>
+    <color name="text_body">#FF334155</color>
+    <color name="text_muted">#FF64748B</color>
+    <color name="text_placeholder">#FF94A3B8</color>
+    <color name="text_on_primary">#FFFFFFFF</color>
+    <color name="text_on_dark">#FFFFFFFF</color>
+
+    <!-- Borders & Dividers -->
+    <color name="border_subtle">#FFE2E8F0</color>
+    <color name="border_muted">#FFCBD5E1</color>
+    <color name="border_strong">#FF94A3B8</color>
+
+    <!-- Legacy compat (keep old names pointing to new tokens) -->
+    <color name="primary">#FF1D5CE5</color>
+    <color name="primary_dark">#FF1A52D1</color>
+    <color name="focus_ring">#FF1D5CE5</color>
+
+    <!-- E-STOP / Emergency - always high contrast -->
+    <color name="estop_bg">#FFDC2626</color>
+    <color name="estop_text">#FFFFFFFF</color>
+    <color name="estop_border">#FFB91C1C</color>
 </resources>

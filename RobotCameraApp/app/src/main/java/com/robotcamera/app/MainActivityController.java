@@ -288,7 +288,7 @@ public class MainActivityController {
 
         // 2. Nút Chọn vai trò thiết bị
         TextView btnRole = new TextView(act);
-        btnRole.setText("Chọn vai trò");
+        btnRole.setText("Vai trò");
         btnRole.setTextSize(10.5f);
         btnRole.setTypeface(Typeface.DEFAULT_BOLD);
         btnRole.setTextColor(Color.parseColor("#0F172A"));
@@ -321,7 +321,7 @@ public class MainActivityController {
         tvUdpLabel.setTextColor(Color.parseColor("#475569"));
         tvUdpLabel.setSingleLine(true);
         tvUdpLabel.setPadding(0, 0, MainActivityUiHelpers.dp(act, 6f), 0);
-        bar.addView(tvUdpLabel);
+        // (Nhãn UDP gộp vào chip kết nối)
 
         SharedPreferences prefs = act.getSharedPreferences("robot_app_prefs", Context.MODE_PRIVATE);
         String savedUdp = prefs.getString("pref_udp_ip_port", "192.168.2.93:5001");
@@ -351,7 +351,7 @@ public class MainActivityController {
         ));
         act.etUdpAddress.setSingleLine(true);
         act.etUdpAddress.setGravity(Gravity.CENTER_VERTICAL);
-        bar.addView(act.etUdpAddress);
+        // IP:Port chỉnh trong panel riêng (showConnectionPanel); EditText giữ làm model
 
         View sp3 = new View(act);
         sp3.setLayoutParams(new LinearLayout.LayoutParams(MainActivityUiHelpers.dp(act, 6f), 1));
@@ -389,24 +389,19 @@ public class MainActivityController {
         act.tvUdpStatusBadge.setTextColor(Color.parseColor("#475569"));
         act.tvUdpStatusBadge.setSingleLine(true);
         act.tvUdpStatusBadge.setPadding(MainActivityUiHelpers.dp(act, 4f), 0, MainActivityUiHelpers.dp(act, 4f), 0);
-        act.tvUdpStatusBadge.setOnClickListener(v -> {
-            RobotUdpManager.ControlPermission nextMode = act.udpManager.cyclePermissionMode();
-            String msg;
-            switch (nextMode) {
-                case MASTER:
-                    msg = "Quyền Độc quyền (Master)";
-                    break;
-                case VIEWER:
-                    msg = "Quyền Chỉ xem (Viewer)";
-                    break;
-                case AUTO:
-                default:
-                    msg = "Quyền Tự động";
-                    break;
-            }
-            Toast.makeText(act, msg, Toast.LENGTH_SHORT).show();
-        });
-        bar.addView(act.tvUdpStatusBadge);
+        act.tvUdpStatusBadge.setOnClickListener(v -> showConnectionPanel(act));
+        act.tvUdpStatusBadge.setFocusable(true);
+        act.tvUdpStatusBadge.setMinHeight(MainActivityUiHelpers.dp(act, 32f));
+        act.tvUdpStatusBadge.setGravity(Gravity.CENTER_VERTICAL);
+        act.tvUdpStatusBadge.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        act.tvUdpStatusBadge.setMaxWidth(MainActivityUiHelpers.dp(act, 170f));
+        act.tvUdpStatusBadge.setContentDescription("Kết nối UDP, chạm để mở cài đặt IP và Port");
+        styleConnectionChip(act, act.udpManager.isConnected);
+        // Chip đặt trước nút Nối/Ngắt để trạng thái luôn thấy ngay
+        bar.addView(act.tvUdpStatusBadge, bar.indexOfChild(act.btnConnectUdp));
+        View spChip = new View(act);
+        spChip.setLayoutParams(new LinearLayout.LayoutParams(MainActivityUiHelpers.dp(act, 6f), 1));
+        bar.addView(spChip, bar.indexOfChild(act.btnConnectUdp));
 
         act.udpManager.setOnPermissionChanged((mode, reason) -> {
             if (reason != null && !reason.isEmpty() && act.controlDashboardView != null) {
@@ -454,15 +449,170 @@ public class MainActivityController {
                 }
             }
             if (act.tvUdpStatusBadge != null) {
-                act.tvUdpStatusBadge.setText(connected ? "Đã nối" : "Chưa nối");
-                act.tvUdpStatusBadge.setTextColor(
-                        connected ? Color.parseColor("#15803D") : Color.parseColor("#475569")
-                );
+                styleConnectionChip(act, connected);
+                if (!MainActivityUiHelpers.isReducedMotion(act)) {
+                    MainActivityUiHelpers.pulseView(act.tvUdpStatusBadge);
+                }
             }
             if (act.controlDashboardView != null) {
                 act.controlDashboardView.updateUdpBannerState(connected, statusText);
             }
         });
+    }
+
+    /** Chip kết nối: chấm trạng thái + địa chỉ, luôn hiển thị ở thanh trên. */
+    static void styleConnectionChip(MainActivity act, boolean connected) {
+        if (act.tvUdpStatusBadge == null) return;
+        String addr = act.etUdpAddress != null ? act.etUdpAddress.getText().toString().trim() : "";
+        if (addr.isEmpty()) addr = "Chưa cấu hình";
+        act.tvUdpStatusBadge.setText((connected ? "● " : "○ ") + addr);
+        act.tvUdpStatusBadge.setTextColor(connected ? Color.parseColor("#15803D") : Color.parseColor("#475569"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius((float) MainActivityUiHelpers.dp(act, 16f));
+        bg.setColor(connected ? Color.parseColor("#DCFCE7") : Color.parseColor("#F1F5F9"));
+        bg.setStroke(MainActivityUiHelpers.dp(act, 1f), connected ? Color.parseColor("#86EFAC") : Color.parseColor("#CBD5E1"));
+        act.tvUdpStatusBadge.setBackground(bg);
+        act.tvUdpStatusBadge.setPadding(
+                MainActivityUiHelpers.dp(act, 12f), MainActivityUiHelpers.dp(act, 6f),
+                MainActivityUiHelpers.dp(act, 12f), MainActivityUiHelpers.dp(act, 6f));
+    }
+
+    /** Panel riêng cài đặt IP/Port + quyền điều khiển (hỗ trợ bàn phím, cuộn). */
+    public static void showConnectionPanel(MainActivity act) {
+        android.app.Dialog dialog = new android.app.Dialog(act);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+            dialog.getWindow().setSoftInputMode(
+                    android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                            | android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+        }
+        int p = MainActivityUiHelpers.dp(act, 20f);
+        android.widget.ScrollView scroll = new android.widget.ScrollView(act);
+        LinearLayout card = new LinearLayout(act);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(p, p, p, p);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius((float) MainActivityUiHelpers.dp(act, 22f));
+        bg.setColor(Color.WHITE);
+        card.setBackground(bg);
+        scroll.addView(card);
+
+        TextView title = new TextView(act);
+        title.setText("Kết nối Robot (UDP)");
+        title.setTextSize(16f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.parseColor("#0F172A"));
+        card.addView(title);
+
+        TextView state = new TextView(act);
+        boolean connected = act.udpManager.isConnected;
+        state.setText(connected ? "● Đang kết nối" : "○ Chưa kết nối");
+        state.setTextColor(connected ? Color.parseColor("#15803D") : Color.parseColor("#64748B"));
+        state.setPadding(0, MainActivityUiHelpers.dp(act, 4f), 0, MainActivityUiHelpers.dp(act, 12f));
+        card.addView(state);
+
+        String raw = act.etUdpAddress != null ? act.etUdpAddress.getText().toString().trim() : "";
+        String[] parts = raw.split(":");
+        EditText etIp = panelField(act, card, "Địa chỉ IP", parts.length > 0 ? parts[0] : "",
+                android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        EditText etPort = panelField(act, card, "Port", parts.length > 1 ? parts[1] : "5001",
+                android.text.InputType.TYPE_CLASS_NUMBER);
+        etIp.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        etPort.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+
+        TextView perm = panelButton(act, "Quyền điều khiển: đổi chế độ", false);
+        perm.setOnClickListener(v -> {
+            RobotUdpManager.ControlPermission nextMode = act.udpManager.cyclePermissionMode();
+            String msg;
+            switch (nextMode) {
+                case MASTER: msg = "Quyền Độc quyền (Master)"; break;
+                case VIEWER: msg = "Quyền Chỉ xem (Viewer)"; break;
+                case AUTO:
+                default: msg = "Quyền Tự động"; break;
+            }
+            perm.setText("Quyền: " + msg);
+        });
+        card.addView(perm);
+
+        LinearLayout row = new LinearLayout(act);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, MainActivityUiHelpers.dp(act, 12f), 0, 0);
+        TextView close = panelButton(act, "Đóng", false);
+        close.setOnClickListener(v -> dialog.dismiss());
+        TextView action = panelButton(act, connected ? "Ngắt kết nối" : "Kết nối", true);
+        if (connected) {
+            ((GradientDrawable) action.getBackground()).setColor(Color.parseColor("#DC2626"));
+        }
+        action.setOnClickListener(v -> {
+            String ip = etIp.getText().toString().trim();
+            String port = etPort.getText().toString().trim();
+            if (!act.udpManager.isConnected) {
+                if (ip.isEmpty()) { etIp.setError("Nhập IP"); return; }
+                int portNum;
+                try { portNum = Integer.parseInt(port); } catch (Exception e) { portNum = -1; }
+                if (portNum <= 0 || portNum > 65535) { etPort.setError("Port 1-65535"); return; }
+                if (act.etUdpAddress != null) act.etUdpAddress.setText(ip + ":" + portNum);
+            }
+            toggleUdpConnection(act);
+            dialog.dismiss();
+        });
+        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, MainActivityUiHelpers.dp(act, 48f), 1f);
+        half.rightMargin = MainActivityUiHelpers.dp(act, 8f);
+        row.addView(close, half);
+        row.addView(action, new LinearLayout.LayoutParams(0, MainActivityUiHelpers.dp(act, 48f), 1f));
+        card.addView(row);
+
+        dialog.setContentView(scroll);
+        if (dialog.getWindow() != null) {
+            int w = Math.min(act.getResources().getDisplayMetrics().widthPixels - MainActivityUiHelpers.dp(act, 32f),
+                    MainActivityUiHelpers.dp(act, 420f));
+            dialog.getWindow().setLayout(w, android.view.ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dialog.show();
+    }
+
+    private static EditText panelField(MainActivity act, LinearLayout parent, String label, String value, int inputType) {
+        TextView tv = new TextView(act);
+        tv.setText(label);
+        tv.setTextSize(12f);
+        tv.setTextColor(Color.parseColor("#64748B"));
+        tv.setPadding(0, MainActivityUiHelpers.dp(act, 6f), 0, MainActivityUiHelpers.dp(act, 4f));
+        parent.addView(tv);
+        EditText et = new EditText(act);
+        et.setText(value);
+        et.setSingleLine(true);
+        et.setInputType(inputType);
+        et.setTextSize(15f);
+        et.setTypeface(Typeface.MONOSPACE);
+        et.setTextColor(Color.parseColor("#0F172A"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius((float) MainActivityUiHelpers.dp(act, 12f));
+        bg.setColor(Color.parseColor("#F1F5F9"));
+        bg.setStroke(MainActivityUiHelpers.dp(act, 1f), Color.parseColor("#CBD5E1"));
+        et.setBackground(bg);
+        int ph = MainActivityUiHelpers.dp(act, 12f);
+        et.setPadding(ph, 0, ph, 0);
+        parent.addView(et, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, MainActivityUiHelpers.dp(act, 48f)));
+        return et;
+    }
+
+    private static TextView panelButton(MainActivity act, String text, boolean primary) {
+        TextView b = new TextView(act);
+        b.setText(text);
+        b.setTextSize(13f);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setGravity(Gravity.CENTER);
+        b.setFocusable(true);
+        b.setClickable(true);
+        b.setMinHeight(MainActivityUiHelpers.dp(act, 48f));
+        b.setTextColor(primary ? Color.WHITE : Color.parseColor("#0F172A"));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius((float) MainActivityUiHelpers.dp(act, 14f));
+        bg.setColor(primary ? Color.parseColor("#1D5CE5") : Color.WHITE);
+        if (!primary) bg.setStroke(MainActivityUiHelpers.dp(act, 1f), Color.parseColor("#CBD5E1"));
+        b.setBackground(bg);
+        return b;
     }
 
     public static void updateControllerLocalIpDisplay(MainActivity act) {
@@ -537,6 +687,11 @@ public class MainActivityController {
             act.controllerTopLeftBar.bringToFront();
         }
         if ("LOCAL".equals(act.controllerCamSource) && act.controllerLocalCamBar != null) {
+            RelativeLayout.LayoutParams camLp = (RelativeLayout.LayoutParams) act.controllerLocalCamBar.getLayoutParams();
+            if (camLp != null) {
+                camLp.topMargin = !isLandscape ? MainActivityUiHelpers.dp(act, 56f) : MainActivityUiHelpers.dp(act, 10f);
+                act.controllerLocalCamBar.setLayoutParams(camLp);
+            }
             act.controllerLocalCamBar.setVisibility(View.VISIBLE);
             act.controllerLocalCamBar.bringToFront();
         }

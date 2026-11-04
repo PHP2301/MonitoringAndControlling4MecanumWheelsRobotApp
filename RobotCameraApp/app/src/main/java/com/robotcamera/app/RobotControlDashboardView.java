@@ -16,6 +16,8 @@ import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.WindowInsets;
+import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.OvershootInterpolator;
 import android.widget.EditText;
@@ -79,6 +81,23 @@ public class RobotControlDashboardView extends FrameLayout {
     private MecanumJoystickView joystickView;
     private FrameLayout btnTurnL;
     private FrameLayout btnTurnR;
+
+    // === UI upgrade: tab Giám sát / Điều khiển, card telemetry, E-STOP nổi ===
+    private LinearLayout bottomCenterCardRef;
+    private LinearLayout turnRowRef;
+    private LinearLayout screenTabBar;
+    private TextView tabScreenMonitor;
+    private TextView tabScreenControl;
+    private LinearLayout monitorPanel;
+    private TextView btnEStop;
+    private boolean isMonitorScreen = false;
+    private boolean joyActiveFlag = false;
+    private boolean turnLHeld = false;
+    private boolean turnRHeld = false;
+    private long lastEStopSyncMs = 0L;
+    private int insetLeft, insetTop, insetRight, insetBottom;
+    private TextView miniVx, miniVy, miniTheta;
+    private TextView monX, monY, monTheta, monVx, monVy, monW, monW1, monW2, monW3, monW4;
 
     public MecanumJoystickView getJoystickView() {
         return joystickView;
@@ -182,6 +201,25 @@ public class RobotControlDashboardView extends FrameLayout {
         setMotionEventSplittingEnabled(true);
         setupView();
         setupListeners();
+
+        // System insets (status/nav bar, notch): đệm toàn bộ cockpit để không bị che
+        setOnApplyWindowInsetsListener((v, insets) -> {
+            int l = insets.getSystemWindowInsetLeft();
+            int t = insets.getSystemWindowInsetTop();
+            int r = insets.getSystemWindowInsetRight();
+            int b = insets.getSystemWindowInsetBottom();
+            if (android.os.Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                l = Math.max(l, insets.getDisplayCutout().getSafeInsetLeft());
+                t = Math.max(t, insets.getDisplayCutout().getSafeInsetTop());
+                r = Math.max(r, insets.getDisplayCutout().getSafeInsetRight());
+                b = Math.max(b, insets.getDisplayCutout().getSafeInsetBottom());
+            }
+            // Bàn phím mở: không đẩy cụm điều khiển (chỉ dùng inset hệ thống nhỏ)
+            if (b > dp(120f)) b = 0;
+            insetLeft = l; insetTop = t; insetRight = r; insetBottom = b;
+            setPadding(l, t, r, b);
+            return insets;
+        });
     }
 
     private void setupView() {
@@ -288,12 +326,12 @@ public class RobotControlDashboardView extends FrameLayout {
         // =========================================================================
         // 2. GÓC DƯỚI TRÁI: CỤM JOYSTICK ẢO ĐA HƯỚNG MECANUM 360°
         // =========================================================================
-        int joySize = dp(180f);
+        int joySize = dp(200f);
         joystickView = new MecanumJoystickView(getContext());
         LayoutParams joyLp = new LayoutParams(joySize, joySize);
         joyLp.gravity = Gravity.BOTTOM | Gravity.START;
         joyLp.leftMargin = dp(22f);
-        joyLp.bottomMargin = dp(18f);
+        joyLp.bottomMargin = dp(28f);
         joystickView.setLayoutParams(joyLp);
         joystickView.setElevation(dpF(6f));
         joystickView.setOnJoystickMoved((nx, ny, active) -> handleJoystickInput(nx, ny, active));
@@ -329,6 +367,7 @@ public class RobotControlDashboardView extends FrameLayout {
         tvStatusBadge.setGravity(Gravity.CENTER);
         tvStatusBadge.setPadding(0, 0, 0, dp(6f));
         bottomCenterCard.addView(tvStatusBadge);
+        styleStatusPill(udpManager.isConnected);
 
         // --- CỤM CHỌN CHẾ ĐỘ: MANUAL (THỦ CÔNG) | AUTO (TỰ ĐỘNG) ---
         LinearLayout modeSwitchRow = new LinearLayout(getContext());
@@ -359,8 +398,8 @@ public class RobotControlDashboardView extends FrameLayout {
             if (autoFollowManager != null) {
                 autoFollowManager.setOperatingMode(AutoFollowManager.OperatingMode.MANUAL);
             }
-            updateOperatingModeUi(AutoFollowManager.OperatingMode.MANUAL);
             ButtonSyncManager.sendButtonEvent("AUTO_MODE", "MANUAL");
+            updateOperatingModeUi(AutoFollowManager.OperatingMode.MANUAL);
         });
         modeSwitchRow.addView(tabManual);
 
@@ -374,8 +413,8 @@ public class RobotControlDashboardView extends FrameLayout {
             if (autoFollowManager != null) {
                 autoFollowManager.setOperatingMode(AutoFollowManager.OperatingMode.AUTO);
             }
-            updateOperatingModeUi(AutoFollowManager.OperatingMode.AUTO);
             ButtonSyncManager.sendButtonEvent("AUTO_MODE", "AUTO");
+            updateOperatingModeUi(AutoFollowManager.OperatingMode.AUTO);
         });
         modeSwitchRow.addView(tabAuto);
         bottomCenterCard.addView(modeSwitchRow);
@@ -396,6 +435,19 @@ public class RobotControlDashboardView extends FrameLayout {
         tvMiniTelemetry.setGravity(Gravity.CENTER);
         tvMiniTelemetry.setPadding(0, dp(1f), 0, dp(8f));
         layoutManualContent.addView(tvMiniTelemetry);
+        // Telemetry dạng card (thay dòng text đơn) — giữ tvMiniTelemetry ẩn để tương thích
+        tvMiniTelemetry.setVisibility(View.GONE);
+        LinearLayout miniRow = new LinearLayout(getContext());
+        miniRow.setOrientation(LinearLayout.HORIZONTAL);
+        miniRow.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams miniRowLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        miniRowLp.bottomMargin = dp(8f);
+        miniRow.setLayoutParams(miniRowLp);
+        miniVx = addTelemetryCard(miniRow, "Vx (m/s)", "0.000", dp(88f));
+        miniVy = addTelemetryCard(miniRow, "Vy (m/s)", "0.000", dp(88f));
+        miniTheta = addTelemetryCard(miniRow, "θ (độ)", "0.00", dp(88f));
+        layoutManualContent.addView(miniRow);
 
         LinearLayout quickCamRow = new LinearLayout(getContext());
         quickCamRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -547,6 +599,7 @@ public class RobotControlDashboardView extends FrameLayout {
 
         bottomCenterCard.addView(layoutAutoContent);
         addView(bottomCenterCard);
+        bottomCenterCardRef = bottomCenterCard;
 
         updateOperatingModeUi(AutoFollowManager.OperatingMode.MANUAL);
         updateAutoSubModeUi(AutoFollowManager.AutoSubMode.FOLLOW_50CM);
@@ -562,10 +615,11 @@ public class RobotControlDashboardView extends FrameLayout {
         LayoutParams turnLp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
         turnLp.gravity = Gravity.BOTTOM | Gravity.END;
         turnLp.rightMargin = dp(22f);
-        turnLp.bottomMargin = dp(18f);
+        turnLp.bottomMargin = dp(28f);
         turnRow.setLayoutParams(turnLp);
 
         btnTurnL = createBlueRoundedSquareTurnButton(true, pressed -> {
+            turnLHeld = pressed;
             if (checkDrivingPermission(pressed)) {
                 udpManager.turnLeft(pressed);
                 ButtonSyncManager.sendButtonEvent("TURN_LEFT", pressed ? "DOWN" : "UP");
@@ -576,6 +630,7 @@ public class RobotControlDashboardView extends FrameLayout {
         turnRow.addView(createHorizontalSpacer(dp(12f)));
 
         btnTurnR = createBlueRoundedSquareTurnButton(false, pressed -> {
+            turnRHeld = pressed;
             if (checkDrivingPermission(pressed)) {
                 udpManager.turnRight(pressed);
                 ButtonSyncManager.sendButtonEvent("TURN_RIGHT", pressed ? "DOWN" : "UP");
@@ -584,6 +639,12 @@ public class RobotControlDashboardView extends FrameLayout {
         turnRow.addView(btnTurnR);
 
         addView(turnRow);
+        turnRowRef = turnRow;
+
+        buildMonitorPanel();
+        buildScreenTabs();
+        buildFloatingEStop();
+        setScreenMode(false, true);
     }
 
     private void cycleGimbalMode() {
@@ -597,6 +658,7 @@ public class RobotControlDashboardView extends FrameLayout {
     }
 
     private void handleJoystickInput(float nx, float ny, boolean active) {
+        joyActiveFlag = active;
         if (!active) {
             udpManager.driveJoystick(0f, 0f);
             if (syncedDirection != null) {
@@ -638,12 +700,391 @@ public class RobotControlDashboardView extends FrameLayout {
     public void applyControlSizes(int totalW, int totalH) {
         if (totalW <= 0 || totalH <= 0) return;
         boolean isCompact = totalW < dp(700f);
-        int joyDim = isCompact ? dp(148f) : dp(180f);
+        boolean isPortrait = totalH > totalW;
+        int side = isCompact ? dp(12f) : dp(22f);
+        int bottom = dp(20f);
+
+        // Joystick: đủ lớn (>= 148dp) nhưng không đè cụm nút xoay trên màn 360dp
+        int joyDim = isCompact ? dp(isPortrait ? 150f : 156f) : dp(188f);
         if (joystickView != null && joystickView.getLayoutParams() instanceof LayoutParams) {
             LayoutParams lp = (LayoutParams) joystickView.getLayoutParams();
             lp.width = joyDim;
             lp.height = joyDim;
+            lp.leftMargin = side;
+            lp.bottomMargin = bottom;
             joystickView.setLayoutParams(lp);
+        }
+
+        int turnW = isCompact ? dp(68f) : dp(82f);
+        int turnH = isCompact ? dp(64f) : dp(72f);
+        for (FrameLayout b : new FrameLayout[]{btnTurnL, btnTurnR}) {
+            if (b != null && b.getLayoutParams() != null) {
+                b.getLayoutParams().width = turnW;
+                b.getLayoutParams().height = turnH;
+                b.requestLayout();
+            }
+        }
+        if (turnRowRef != null && turnRowRef.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams lp = (LayoutParams) turnRowRef.getLayoutParams();
+            lp.rightMargin = side;
+            lp.bottomMargin = bottom + (joyDim - turnH) / 2;
+            turnRowRef.setLayoutParams(lp);
+        }
+
+        // E-STOP: luôn ở góc phải, phía trên cụm xoay, không bị panel nào che
+        int estopW = isCompact ? dp(96f) : dp(112f);
+        int estopH = dp(56f);
+        if (btnEStop != null && btnEStop.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams lp = (LayoutParams) btnEStop.getLayoutParams();
+            lp.width = estopW;
+            lp.height = estopH;
+            lp.rightMargin = side;
+            lp.bottomMargin = bottom + joyDim + dp(14f);
+            btnEStop.setLayoutParams(lp);
+        }
+
+        // Gimbal: màn ngang thấp -> lên cùng hàng thanh trên; dọc -> dưới thanh tab
+        boolean isShort = totalH < dp(480f);
+        if (gimbalCard != null && gimbalCard.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams lp = (LayoutParams) gimbalCard.getLayoutParams();
+            lp.topMargin = isShort ? dp(10f) : (isPortrait && isCompact ? dp(114f) : dp(98f));
+            lp.rightMargin = side;
+            gimbalCard.setLayoutParams(lp);
+        }
+
+        // Thẻ trạng thái/telemetry: dọc (điện thoại) -> xếp trên E-STOP, còn lại -> giữa đáy
+        if (bottomCenterCardRef != null && bottomCenterCardRef.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams lp = (LayoutParams) bottomCenterCardRef.getLayoutParams();
+            if (isPortrait && isCompact) {
+                lp.width = LayoutParams.MATCH_PARENT;
+                lp.leftMargin = side;
+                lp.rightMargin = side;
+                lp.bottomMargin = bottom + joyDim + dp(14f) + estopH + dp(10f);
+                lp.gravity = Gravity.BOTTOM | Gravity.START;
+                bottomCenterCardRef.setMinimumWidth(0);
+                bottomCenterCardRef.setPadding(dp(12f), dp(10f), dp(12f), dp(10f));
+            } else {
+                lp.width = LayoutParams.WRAP_CONTENT;
+                lp.leftMargin = 0;
+                lp.rightMargin = 0;
+                lp.bottomMargin = dp(18f);
+                lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+                bottomCenterCardRef.setMinimumWidth(isCompact ? dp(300f) : dp(340f));
+                bottomCenterCardRef.setPadding(dp(isCompact ? 16f : 28f), dp(12f), dp(isCompact ? 16f : 28f), dp(12f));
+            }
+            bottomCenterCardRef.setLayoutParams(lp);
+        }
+
+        // Panel Giám sát: chiếm bên trái, chừa cột phải cho E-STOP
+        if (monitorPanel != null && monitorPanel.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams lp = (LayoutParams) monitorPanel.getLayoutParams();
+            int maxW = dp(560f);
+            int avail = totalW - insetLeft - insetRight - side * 2 - estopW - dp(12f);
+            lp.width = Math.max(dp(220f), Math.min(maxW, avail));
+            lp.leftMargin = side;
+            lp.bottomMargin = bottom;
+            monitorPanel.setLayoutParams(lp);
+        }
+        if (screenTabBar != null && screenTabBar.getLayoutParams() instanceof LayoutParams) {
+            LayoutParams lp = (LayoutParams) screenTabBar.getLayoutParams();
+            lp.leftMargin = side;
+            screenTabBar.setLayoutParams(lp);
+        }
+    }
+
+    // =========================================================================
+    // UI UPGRADE: TAB GIÁM SÁT / ĐIỀU KHIỂN, CARD TELEMETRY, E-STOP NỔI
+    // =========================================================================
+
+    private void styleStatusPill(boolean connected) {
+        if (tvStatusBadge == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dpF(14f));
+        bg.setColor(connected ? Color.parseColor("#DCFCE7") : Color.parseColor("#F1F5F9"));
+        bg.setStroke(dp(1f), connected ? Color.parseColor("#86EFAC") : Color.parseColor("#CBD5E1"));
+        tvStatusBadge.setBackground(bg);
+        tvStatusBadge.setPadding(dp(12f), dp(4f), dp(12f), dp(4f));
+        tvStatusBadge.setSingleLine(true);
+        tvStatusBadge.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        if (tvStatusBadge.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            ((LinearLayout.LayoutParams) tvStatusBadge.getLayoutParams()).bottomMargin = dp(8f);
+        }
+    }
+
+    /** Tạo 1 card telemetry (nhãn nhỏ + giá trị lớn monospace). width=0 => chia đều. */
+    private TextView addTelemetryCard(LinearLayout row, String label, String value, int width) {
+        LinearLayout card = new LinearLayout(getContext());
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dpF(12f));
+        bg.setColor(Color.parseColor("#F8FAFC"));
+        bg.setStroke(dp(1f), Color.parseColor("#E2E8F0"));
+        card.setBackground(bg);
+        card.setPadding(dp(6f), dp(6f), dp(6f), dp(6f));
+        LinearLayout.LayoutParams lp = width > 0
+                ? new LinearLayout.LayoutParams(width, LinearLayout.LayoutParams.WRAP_CONTENT)
+                : new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.leftMargin = dp(3f);
+        lp.rightMargin = dp(3f);
+        card.setLayoutParams(lp);
+
+        TextView tvLabel = new TextView(getContext());
+        tvLabel.setText(label);
+        tvLabel.setTextSize(10f);
+        tvLabel.setTextColor(Color.parseColor("#64748B"));
+        tvLabel.setSingleLine(true);
+        tvLabel.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        card.addView(tvLabel);
+
+        TextView tvValue = new TextView(getContext());
+        tvValue.setText(value);
+        tvValue.setTextSize(14f);
+        tvValue.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        tvValue.setTextColor(Color.parseColor("#0F172A"));
+        tvValue.setSingleLine(true);
+        card.addView(tvValue);
+
+        row.addView(card);
+        return tvValue;
+    }
+
+    private LinearLayout newCardRow() {
+        LinearLayout row = new LinearLayout(getContext());
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.bottomMargin = dp(6f);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    private void buildMonitorPanel() {
+        monitorPanel = new LinearLayout(getContext());
+        monitorPanel.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dpF(20f));
+        bg.setColor(Color.parseColor("#F5FFFFFF"));
+        bg.setStroke(dp(1f), Color.parseColor("#E2E8F0"));
+        monitorPanel.setBackground(bg);
+        monitorPanel.setElevation(dpF(6f));
+        monitorPanel.setPadding(dp(12f), dp(10f), dp(12f), dp(8f));
+        LayoutParams lp = new LayoutParams(dp(420f), LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.START;
+        lp.leftMargin = dp(16f);
+        lp.bottomMargin = dp(20f);
+        monitorPanel.setLayoutParams(lp);
+
+        TextView title = new TextView(getContext());
+        title.setText("TELEMETRY THỜI GIAN THỰC");
+        title.setTextSize(11f);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        title.setTextColor(Color.parseColor("#1D5CE5"));
+        title.setPadding(dp(3f), 0, 0, dp(6f));
+        monitorPanel.addView(title);
+
+        LinearLayout r1 = newCardRow();
+        monX = addTelemetryCard(r1, "X (m)", "0.000", 0);
+        monY = addTelemetryCard(r1, "Y (m)", "0.000", 0);
+        monTheta = addTelemetryCard(r1, "θ (độ)", "0.00", 0);
+        monitorPanel.addView(r1);
+
+        LinearLayout r2 = newCardRow();
+        monVx = addTelemetryCard(r2, "Vx (m/s)", "0.000", 0);
+        monVy = addTelemetryCard(r2, "Vy (m/s)", "0.000", 0);
+        monW = addTelemetryCard(r2, "ω (rad/s)", "0.000", 0);
+        monitorPanel.addView(r2);
+
+        TextView wheelTitle = new TextView(getContext());
+        wheelTitle.setText("BÁNH XE (rad/s)");
+        wheelTitle.setTextSize(10f);
+        wheelTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        wheelTitle.setTextColor(Color.parseColor("#64748B"));
+        wheelTitle.setPadding(dp(3f), dp(2f), 0, dp(4f));
+        monitorPanel.addView(wheelTitle);
+
+        LinearLayout r3 = newCardRow();
+        monW2 = addTelemetryCard(r3, "Trước trái (FL)", "0.000", 0);
+        monW4 = addTelemetryCard(r3, "Trước phải (FR)", "0.000", 0);
+        monitorPanel.addView(r3);
+        LinearLayout r4 = newCardRow();
+        monW1 = addTelemetryCard(r4, "Sau trái (RL)", "0.000", 0);
+        monW3 = addTelemetryCard(r4, "Sau phải (RR)", "0.000", 0);
+        monitorPanel.addView(r4);
+
+        monitorPanel.setVisibility(View.GONE);
+        addView(monitorPanel);
+    }
+
+    private void updateTelemetryCards(RobotUdpManager.RobotTelemetry t) {
+        if (t == null) return;
+        if (miniVx != null) miniVx.setText(String.format(Locale.US, "%.3f", t.vx));
+        if (miniVy != null) miniVy.setText(String.format(Locale.US, "%.3f", t.vy));
+        if (miniTheta != null) miniTheta.setText(String.format(Locale.US, "%.2f", t.thetaDeg));
+        if (monitorPanel == null || !isMonitorScreen) return;
+        monX.setText(String.format(Locale.US, "%.3f", t.x));
+        monY.setText(String.format(Locale.US, "%.3f", t.y));
+        monTheta.setText(String.format(Locale.US, "%.2f", t.thetaDeg));
+        monVx.setText(String.format(Locale.US, "%.3f", t.vx));
+        monVy.setText(String.format(Locale.US, "%.3f", t.vy));
+        monW.setText(String.format(Locale.US, "%.3f", t.w));
+        monW1.setText(String.format(Locale.US, "%.3f", t.w1));
+        monW2.setText(String.format(Locale.US, "%.3f", t.w2));
+        monW3.setText(String.format(Locale.US, "%.3f", t.w3));
+        monW4.setText(String.format(Locale.US, "%.3f", t.w4));
+    }
+
+    private void buildScreenTabs() {
+        screenTabBar = new LinearLayout(getContext());
+        screenTabBar.setOrientation(LinearLayout.HORIZONTAL);
+        screenTabBar.setGravity(Gravity.CENTER_VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dpF(22f));
+        bg.setColor(Color.parseColor("#F5FFFFFF"));
+        bg.setStroke(dp(1f), Color.parseColor("#E2E8F0"));
+        screenTabBar.setBackground(bg);
+        screenTabBar.setElevation(dpF(6f));
+        screenTabBar.setPadding(dp(4f), dp(4f), dp(4f), dp(4f));
+        LayoutParams lp = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        lp.gravity = Gravity.TOP | Gravity.START;
+        lp.topMargin = dp(56f);
+        lp.leftMargin = dp(14f);
+        screenTabBar.setLayoutParams(lp);
+
+        tabScreenMonitor = createScreenTab("Giám sát");
+        tabScreenMonitor.setOnClickListener(v -> setScreenMode(true, false));
+        screenTabBar.addView(tabScreenMonitor);
+
+        tabScreenControl = createScreenTab("Điều khiển");
+        tabScreenControl.setOnClickListener(v -> setScreenMode(false, false));
+        screenTabBar.addView(tabScreenControl);
+
+        addView(screenTabBar);
+    }
+
+    private TextView createScreenTab(String text) {
+        TextView tab = new TextView(getContext());
+        tab.setText(text);
+        tab.setTextSize(12f);
+        tab.setTypeface(Typeface.DEFAULT_BOLD);
+        tab.setGravity(Gravity.CENTER);
+        tab.setSingleLine(true);
+        tab.setMinHeight(dp(40f));
+        tab.setMinWidth(dp(96f));
+        tab.setPadding(dp(16f), dp(8f), dp(16f), dp(8f));
+        tab.setFocusable(true);
+        tab.setClickable(true);
+        return tab;
+    }
+
+    private void styleScreenTab(TextView tab, boolean active) {
+        if (tab == null) return;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dpF(18f));
+        bg.setColor(active ? Color.parseColor("#1D5CE5") : Color.TRANSPARENT);
+        tab.setBackground(bg);
+        tab.setTextColor(active ? Color.WHITE : Color.parseColor("#475569"));
+        tab.setSelected(active);
+        tab.setContentDescription(tab.getText() + (active ? " (đang chọn)" : ""));
+    }
+
+    /**
+     * Chuyển màn Giám sát <-> Điều khiển (fade/slide 180-220 ms).
+     * An toàn: nếu đang giữ joystick/nút xoay thì nhả bằng chính luồng ACTION_CANCEL
+     * hiện có TRƯỚC khi ẩn — robot không bị kẹt lệnh chạy. E-STOP không bị ẩn.
+     */
+    private void setScreenMode(boolean monitor, boolean instant) {
+        if (!instant && monitor == isMonitorScreen) return;
+        isMonitorScreen = monitor;
+
+        if (monitor) {
+            long now = SystemClock.uptimeMillis();
+            if (joyActiveFlag && joystickView != null) {
+                MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+                joystickView.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            }
+            if (turnLHeld && btnTurnL != null) {
+                MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+                btnTurnL.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            }
+            if (turnRHeld && btnTurnR != null) {
+                MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+                btnTurnR.dispatchTouchEvent(cancel);
+                cancel.recycle();
+            }
+            if (latestTelemetry != null) updateTelemetryCards(latestTelemetry);
+        }
+
+        styleScreenTab(tabScreenMonitor, monitor);
+        styleScreenTab(tabScreenControl, !monitor);
+
+        View[] controlViews = {joystickView, turnRowRef, bottomCenterCardRef, gimbalCard};
+        View[] monitorViews = {monitorPanel};
+        if (instant) {
+            for (View v : controlViews) if (v != null) v.setVisibility(monitor ? View.GONE : View.VISIBLE);
+            for (View v : monitorViews) if (v != null) v.setVisibility(monitor ? View.VISIBLE : View.GONE);
+        } else if (monitor) {
+            MainActivityUiHelpers.animateGroupSwitch(controlViews, monitorViews, false);
+        } else {
+            MainActivityUiHelpers.animateGroupSwitch(monitorViews, controlViews, true);
+        }
+        if (btnEStop != null) btnEStop.bringToFront();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void buildFloatingEStop() {
+        btnEStop = new TextView(getContext());
+        btnEStop.setText("E-STOP");
+        btnEStop.setTextSize(15f);
+        btnEStop.setTypeface(Typeface.DEFAULT_BOLD);
+        btnEStop.setTextColor(Color.WHITE);
+        btnEStop.setGravity(Gravity.CENTER);
+        btnEStop.setLetterSpacing(0.06f);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dpF(18f));
+        bg.setColor(Color.parseColor("#DC2626"));
+        bg.setStroke(dp(3f), Color.parseColor("#FECACA"));
+        btnEStop.setBackground(bg);
+        btnEStop.setElevation(dpF(10f));
+        btnEStop.setContentDescription("Dừng khẩn cấp robot");
+        btnEStop.setFocusable(true);
+        LayoutParams lp = new LayoutParams(dp(112f), dp(56f));
+        lp.gravity = Gravity.BOTTOM | Gravity.END;
+        lp.rightMargin = dp(22f);
+        lp.bottomMargin = dp(220f);
+        btnEStop.setLayoutParams(lp);
+
+        // Lệnh dừng gửi NGAY ở ACTION_DOWN; animation chạy sau, không trì hoãn
+        MainActivityUiHelpers.applyEStopTouchEffect(btnEStop, this::triggerEmergencyStop);
+        // Bàn phím / TalkBack (performClick) cũng kích hoạt dừng
+        btnEStop.setOnClickListener(v -> triggerEmergencyStop());
+        addView(btnEStop);
+    }
+
+    /** Dừng khẩn cấp: chỉ dùng các API dừng sẵn có, không đổi giao thức. */
+    private void triggerEmergencyStop() {
+        udpManager.stopMotors();
+        udpManager.emergencyStop();
+        if (autoFollowManager != null) {
+            autoFollowManager.emergencyStop();
+        }
+        long now = SystemClock.uptimeMillis();
+        if (now - lastEStopSyncMs > 400) {
+            lastEStopSyncMs = now;
+            if (syncedDirection != null) {
+                ButtonSyncManager.sendButtonEvent(syncedDirection, "UP");
+                syncedDirection = null;
+            }
+            ButtonSyncManager.sendButtonEvent("EMERGENCY", "CLICK");
+            Toast.makeText(getContext(), "DỪNG KHẨN CẤP!", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -1300,6 +1741,11 @@ public class RobotControlDashboardView extends FrameLayout {
                 tvStatusBadge.setTextColor(
                         connected ? Color.parseColor("#15803D") : Color.parseColor("#64748B")
                 );
+                styleStatusPill(connected);
+                // Phản hồi đổi trạng thái kết nối (pulse 240 ms, không chặn lệnh)
+                if (!MainActivityUiHelpers.isReducedMotion(getContext())) {
+                    MainActivityUiHelpers.pulseView(tvStatusBadge);
+                }
             }
         });
     }
@@ -1315,6 +1761,7 @@ public class RobotControlDashboardView extends FrameLayout {
                             t.vx, t.vy, t.thetaDeg
                     ));
                 }
+                updateTelemetryCards(t);
                 if (dialogTvX != null) {
                     updateDialogTelemetry(t);
                 }
@@ -1539,11 +1986,11 @@ public class RobotControlDashboardView extends FrameLayout {
         tabAuto.setBackground(autoBg);
         tabAuto.setTextColor(isAuto ? Color.WHITE : Color.parseColor("#64748B"));
 
-        if (layoutManualContent != null) {
-            layoutManualContent.setVisibility(!isAuto ? View.VISIBLE : View.GONE);
-        }
-        if (layoutAutoContent != null) {
-            layoutAutoContent.setVisibility(isAuto ? View.VISIBLE : View.GONE);
+        // === Animated content switch (fade+slide 180-220ms, E-STOP safe) ===
+        if (!isAuto) {
+            MainActivityUiHelpers.animateTabSwitch(layoutAutoContent, layoutManualContent, false);
+        } else {
+            MainActivityUiHelpers.animateTabSwitch(layoutManualContent, layoutAutoContent, true);
         }
     }
 

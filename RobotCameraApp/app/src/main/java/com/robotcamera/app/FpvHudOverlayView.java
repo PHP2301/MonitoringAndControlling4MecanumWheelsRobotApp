@@ -163,8 +163,9 @@ public class FpvHudOverlayView extends View {
         canvas.drawLine(cx + boxW, cy + boxH, cx + boxW, cy + boxH - arm, cornerPaint);
 
         // --- 2. HUY HIỆU GÓC TRÁI TRÊN: [● LIVE FPV / OFFLINE] ---
+        // Đặt ở y = 106dp để không chồng lấn thanh tab [Giám sát | Điều khiển] (y=56dp)
         float badgeLeft = dp(16f);
-        float badgeTop = dp(56f);
+        float badgeTop = dp(106f);
         float badgeW = dp(106f);
         float badgeH = dp(26f);
         RectF badgeRect = new RectF(badgeLeft, badgeTop, badgeLeft + badgeW, badgeTop + badgeH);

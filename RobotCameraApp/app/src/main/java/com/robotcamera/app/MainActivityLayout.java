@@ -34,7 +34,7 @@ public final class MainActivityLayout {
 
     public static void setupUI(MainActivity act) {
         act.rootLayout = new RelativeLayout(act);
-        act.rootLayout.setBackgroundColor(Color.parseColor("#D6E6FC"));
+        act.rootLayout.setBackgroundColor(Color.parseColor("#FFEBF2FC")); // bg_canvas token
 
         // 1. Khung xem trước Camera toàn màn hình
         act.previewView = new PreviewView(act);

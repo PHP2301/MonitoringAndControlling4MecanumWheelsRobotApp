@@ -1,16 +1,16 @@
-#!/usr/bin/env python3
+    #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 ========================================================================================
   GAMESIR T1D (51FC) BLUETOOTH CONTROLLER CHO XE ROBOT MECANUM (CHUẨN FORM1 APP WINDOWS)
-  - Cần Trái (LS) / D-Pad : Tiến / Lùi / Dạt ngang Trái - Phải
-  - Cần Phải (RS) X       : Xoay tròn thân xe tại chỗ Trái / Phải
+  - Cần Trái (LS) / D-Pad : Tiến / Lùi / Dạt ngang Trái - Phải (Snap thẳng ±1.00)
+  - Cần Phải (RS) X       : Xoay tròn thân xe tại chỗ Trái / Phải (Snap ±1.00)
   - Cần Phải (RS) Y       : Tăng / Giảm tốc độ xe mượt mà (2.0 - 30.0 rad/s)
   - Nút C1 / C2           : Đổi nhanh chế độ tốc độ (10.0 <-> 20.0 rad/s)
   - Nút X                 : DỪNG KHẨN CẤP (EmergencyStopButton -> Khóa/Mở phanh)
   - Nút Y                 : CHẠY QUỸ ĐẠO TRÒN (CircleLineButton -> Mode 0x04)
   - Nút A                 : QUAY VỀ GỐC TỌA ĐỘ (ReturnHomeButton -> Mode 0x05)
-  - Nút B                 : DỪNG MỀM & CÂN BẰNG LẠI TÂM CẦN GẠT (Mode 0x01)
+  - Nút B                 : DỪNG MỀM & RESET (ResetRobotButton -> Mode 0x01)
   - Cò LT (L2)            : Chụp ảnh độ phân giải cao (TakePhotoButton -> 0x07)
   - Cò RT (R2)            : Đổi Camera Trước <-> Sau (SwitchCameraButton -> 0x0A)
   - Nút LB (L1)           : Bắt đầu quay Video MP4 (StartRecordButton -> 0x08)
@@ -23,6 +23,7 @@ import os
 import struct
 import socket
 import asyncio
+import subprocess
 from bleak import BleakScanner, BleakClient
 
 UDP_IP = "127.0.0.1"
@@ -42,11 +43,7 @@ state = {
     "motion_text": "Cho ket noi Bluetooth",
     "lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0,
     "raw_lx": 512, "raw_ly": 512, "raw_rx": 512, "raw_ry": 512,
-    "center_lx": 512, "center_ly": 512, "center_rx": 512, "center_ry": 512,
-    "calibrated": False,
-    "bit_mode": "MSB",
-    "raw_hex": "",
-    "l2": 0, "r2": 0, "dpad": 0, "center_dpad": None,
+    "l2": 0, "r2": 0, "dpad": 0,
     "w1": 0.0, "w2": 0.0, "w3": 0.0, "w4": 0.0,
     "vx": 0.0, "vy": 0.0, "w": 0.0,
     "max_speed": 10.0,
@@ -116,15 +113,14 @@ def send_udp_frame(state_run: int, w1: float, w2: float, w3: float, w4: float, v
 
 
 def compute_and_update_motion():
-    """Tính toán vận tốc 4 bánh Mecanum chuẩn xác 100% theo Form1.cs"""
+    """Tính toán vận tốc 4 bánh Mecanum chuẩn xác 100% theo các nút bấm Form1.cs"""
     lx = state["lx"]
     ly = state["ly"]
     rx = state["rx"]
     dpad = state["dpad"]
-    c_dpad = state["center_dpad"]
 
-    # Chỉ nhận D-Pad khi khác trạng thái nghỉ ban đầu (tránh tự trôi nếu byte 11 khác 0)
-    if lx == 0.0 and ly == 0.0 and c_dpad is not None and dpad != c_dpad and dpad != 0:
+    # Hỗ trợ phím điều hướng D-Pad (Up=1, Right=3, Down=5, Left=7)
+    if lx == 0.0 and ly == 0.0 and dpad != 0:
         if dpad == 0x01:   # Up
             ly = 1.0
         elif dpad == 0x05: # Down
@@ -133,14 +129,6 @@ def compute_and_update_motion():
             lx = -1.0
         elif dpad == 0x03: # Right
             lx = 1.0
-        elif dpad == 0x02: # Up-Right
-            ly = 1.0; lx = 1.0
-        elif dpad == 0x08: # Up-Left
-            ly = 1.0; lx = -1.0
-        elif dpad == 0x04: # Down-Right
-            ly = -1.0; lx = 1.0
-        elif dpad == 0x06: # Down-Left
-            ly = -1.0; lx = -1.0
 
     if state["emergency"]:
         state["is_driving"] = False
@@ -180,18 +168,16 @@ def compute_and_update_motion():
         state["w1"] = w1; state["w2"] = w2; state["w3"] = w3; state["w4"] = w4
         state["vx"] = vx; state["vy"] = vy; state["w"] = w
 
-        if abs(rx) > 0.22 and abs(ly) < 0.35 and abs(lx) < 0.35:
+        if rx != 0.0:
             state["motion_text"] = f"XOAY PHAI (+{abs(w1):.1f})" if rx > 0 else f"XOAY TRAI (-{abs(w1):.1f})"
-        elif ly > 0.35 and abs(lx) < 0.35:
+        elif ly > 0.0:
             state["motion_text"] = f"TIEN THANG (+{w1:.1f})"
-        elif ly < -0.35 and abs(lx) < 0.35:
+        elif ly < 0.0:
             state["motion_text"] = f"LUI THANG ({w1:.1f})"
-        elif lx < -0.35 and abs(ly) < 0.35:
+        elif lx < 0.0:
             state["motion_text"] = f"TRUOT TRAI ({abs(w2):.1f})"
-        elif lx > 0.35 and abs(ly) < 0.35:
+        elif lx > 0.0:
             state["motion_text"] = f"TRUOT PHAI ({abs(w1):.1f})"
-        else:
-            state["motion_text"] = f"DI CHEO MECANUM ({cur_max:.1f} rad/s)"
 
     elif state["is_driving"]:
         state["is_driving"] = False
@@ -203,73 +189,52 @@ def compute_and_update_motion():
         send_udp_frame(0x01, 0, 0, 0, 0, 0, 0, 0)
 
 
-def unpack_axes(data: bytes, mode: str):
-    if mode == "MSB":
-        lx = ((data[2]) << 2) | (data[3] >> 6)
-        ly = ((data[3] & 0x3F) << 4) | (data[4] >> 4)
-        rx = ((data[4] & 0x0F) << 6) | (data[5] >> 2)
-        ry = ((data[5] & 0x03) << 8) | (data[6])
-    else:
-        lx = data[2] | ((data[3] & 0x03) << 8)
-        ly = ((data[3] & 0xFC) >> 2) | ((data[4] & 0x0F) << 6)
-        rx = ((data[4] & 0xF0) >> 4) | ((data[5] & 0x3F) << 4)
-        ry = ((data[5] & 0xC0) >> 6) | (data[6] << 2)
-    return lx, ly, rx, ry
-
-
 def on_ble_notification(sender, data: bytes):
     global prev_btn9, prev_btn10, prev_lt, prev_rt
-
-    state["raw_hex"] = data.hex()
-    try:
-        with open("/tmp/gamesir_raw.log", "a") as f:
-            f.write(f"{data.hex()} | {list(data)}\n")
-    except Exception:
-        pass
 
     # Chỉ xử lý gói Input Report 0xA1 0xC5 (bỏ qua gói Keep-Alive 0xC9 0xC6)
     if len(data) < 12 or data[0] != 0xA1 or data[1] != 0xC5:
         return
 
-    # Tự động nhận diện chuẩn bit (MSB hay LSB) & khóa tâm 0.0 ngay ở gói đầu tiên
-    if not state["calibrated"]:
-        msb_axes = unpack_axes(data, "MSB")
-        lsb_axes = unpack_axes(data, "LSB")
-        msb_err = sum(abs(v - 512) for v in msb_axes)
-        lsb_err = sum(abs(v - 512) for v in lsb_axes)
-        if lsb_err < msb_err:
-            state["bit_mode"] = "LSB"
-            c_lx, c_ly, c_rx, c_ry = lsb_axes
-        else:
-            state["bit_mode"] = "MSB"
-            c_lx, c_ly, c_rx, c_ry = msb_axes
-
-        state["center_lx"] = c_lx
-        state["center_ly"] = c_ly
-        state["center_rx"] = c_rx
-        state["center_ry"] = c_ry
-        state["center_dpad"] = data[11]
-        state["calibrated"] = True
-
-    lx_raw, ly_raw, rx_raw, ry_raw = unpack_axes(data, state["bit_mode"])
+    # 1. Giải mã 4 trục 10-bit MSB-first chuẩn phần cứng GameSir T1d (tâm cứng = 512)
+    lx_raw = ((data[2]) << 2) | (data[3] >> 6)
+    ly_raw = ((data[3] & 0x3F) << 4) | (data[4] >> 4)
+    rx_raw = ((data[4] & 0x0F) << 6) | (data[5] >> 2)
+    ry_raw = ((data[5] & 0x03) << 8) | (data[6])
 
     state["raw_lx"] = lx_raw
     state["raw_ly"] = ly_raw
     state["raw_rx"] = rx_raw
     state["raw_ry"] = ry_raw
 
-    # Chuẩn hóa theo tâm thực tế của tay cầm (chống tự trôi 100%)
-    norm_lx = (lx_raw - state["center_lx"]) / 512.0
-    norm_ly = (state["center_ly"] - ly_raw) / 512.0
-    norm_rx = (rx_raw - state["center_rx"]) / 512.0
-    norm_ry = (state["center_ry"] - ry_raw) / 512.0
+    norm_lx = (lx_raw - 512.0) / 512.0
+    norm_ly = (512.0 - ly_raw) / 512.0
+    norm_rx = (rx_raw - 512.0) / 512.0
+    norm_ry = (512.0 - ry_raw) / 512.0
 
-    # Deadzone lọc nhiễu tâm cần gạt (0.15)
-    deadzone = 0.15
-    lx = max(-1.0, min(1.0, norm_lx)) if abs(norm_lx) > deadzone else 0.0
-    ly = max(-1.0, min(1.0, norm_ly)) if abs(norm_ly) > deadzone else 0.0
-    rx = max(-1.0, min(1.0, norm_rx)) if abs(norm_rx) > deadzone else 0.0
-    ry = max(-1.0, min(1.0, norm_ry)) if abs(norm_ry) > deadzone else 0.0
+    # =========================================================================
+    # KHÓA TRỤC CHÍNH & SNAP LÊN THẲNG ±1.00 (KHÔNG QUA MỨC LỬNG +0.74 GÂY CUA XE)
+    # =========================================================================
+    threshold = 0.35
+    lx = 0.0
+    ly = 0.0
+    rx = 0.0
+
+    # Cần Phải X: Xoay tại chỗ (lên thẳng +1.00 hoặc -1.00)
+    if abs(norm_rx) > threshold:
+        rx = 1.0 if norm_rx > 0 else -1.0
+    # Cần Trái: Chọn duy nhất trục mạnh hơn (Tiến/Lùi HOẶC Trái/Phải) và lên thẳng ±1.00
+    elif abs(norm_ly) > threshold or abs(norm_lx) > threshold:
+        if abs(norm_ly) >= abs(norm_lx):
+            ly = 1.0 if norm_ly > 0 else -1.0
+            lx = 0.0
+        else:
+            lx = 1.0 if norm_lx > 0 else -1.0
+            ly = 0.0
+
+    ry = 0.0
+    if abs(norm_ry) > 0.60:
+        ry = 1.0 if norm_ry > 0 else -1.0
 
     state["lx"] = lx
     state["ly"] = ly
@@ -335,20 +300,15 @@ def on_ble_notification(sender, data: bytes):
         send_udp_frame(0x05, 0, 0, 0, 0, 0, 0, 0)
         btn_labels.append("A (Ve Goc Home 0x05)")
 
-    # Nút B (Byte 9 bit 0x02): DỪNG MỀM & CÂN BẰNG LẠI TÂM CẦN GẠT (Mode 0x01)
+    # Nút B (Byte 9 bit 0x02): DỪNG MỀM & RESET (Mode 0x01)
     if just_btn9 & 0x02:
         state["is_driving"] = False
         state["state_run"] = 0x01
         state["stop_burst"] = 4
-        state["center_lx"] = lx_raw
-        state["center_ly"] = ly_raw
-        state["center_rx"] = rx_raw
-        state["center_ry"] = ry_raw
-        state["center_dpad"] = dpad
         state["lx"] = state["ly"] = state["rx"] = state["ry"] = 0.0
-        state["motion_text"] = "DUNG MEM & RESET TAM = 0 (MODE 0x01)"
+        state["motion_text"] = "DUNG MEM & RESET (MODE 0x01)"
         send_udp_frame(0x01, 0, 0, 0, 0, 0, 0, 0)
-        btn_labels.append("B (Reset & Can Tam)")
+        btn_labels.append("B (Reset Robot 0x01)")
 
     # Cò LT / L2: Chụp ảnh (0x07)
     if just_lt:
@@ -381,16 +341,28 @@ def on_ble_notification(sender, data: bytes):
 
 
 async def control_tx_loop():
+    last_logged_motion = ""
+    is_daemon = ("--daemon" in sys.argv) or (not sys.stdout.isatty())
     while True:
         try:
-            if state["connected"] and state["calibrated"]:
+            if state["connected"]:
                 ry = state["ry"]
-                if ry > 0.65:
+                if ry > 0.5:
                     state["max_speed"] = min(30.0, state["max_speed"] + 0.15)
-                elif ry < -0.65:
+                elif ry < -0.5:
                     state["max_speed"] = max(2.0, state["max_speed"] - 0.15)
 
                 compute_and_update_motion()
+
+                if is_daemon and state["motion_text"] != last_logged_motion:
+                    last_logged_motion = state["motion_text"]
+                    print(
+                        f"[GameSir Daemon] {state['motion_text']} | "
+                        f"M1:{state['w1']:+.1f} M2:{state['w2']:+.1f} "
+                        f"M3:{state['w3']:+.1f} M4:{state['w4']:+.1f} | "
+                        f"Phim: {state['last_btn']}",
+                        flush=True,
+                    )
 
                 if state["is_driving"]:
                     send_udp_frame(
@@ -435,22 +407,21 @@ async def hud_loop():
 
             lines = [
                 "\033[H\033[J" + "=" * 72,
-                f"   GAMESIR T1d -> ROBOT MECANUM (BitMode: {state['bit_mode']} | Auto-Zero: ON)",
+                "   GAMESIR T1d -> ROBOT MECANUM (SNAP THANG +-1.00 CHUAN NUT FORM1)",
                 "=" * 72,
                 f" BLE: {status_str} | {state['device_name']}",
                 f" UDP: {UDP_IP}:{UDP_PORT} (Pkts: {state['pkts']}) | Che do: {mode_str} | Toc do: {state['max_speed']:4.1f} rad/s",
                 f" Trang thai: {state['motion_text']}",
                 "-" * 72,
-                f" [CAN GAT ANALOG (Tam={state['center_lx']},{state['center_ly']})]        [VAN TOC 4 BANH (rad/s)]",
+                " [CAN GAT ANALOG (Tam=512, Snap +-1.00)]    [VAN TOC 4 BANH (rad/s)]",
                 f"  LX ({state['raw_lx']:4d}): {make_bar(state['lx'])} {state['lx']:+5.2f}     M1 (Trai-Sau)  : {state['w1']:+6.2f}",
                 f"  LY ({state['raw_ly']:4d}): {make_bar(state['ly'])} {state['ly']:+5.2f}     M2 (Trai-Truoc): {state['w2']:+6.2f}",
                 f"  RX ({state['raw_rx']:4d}): {make_bar(state['rx'])} {state['rx']:+5.2f}     M3 (Phai-Sau)  : {state['w3']:+6.2f}",
                 f"  RY ({state['raw_ry']:4d}): {make_bar(state['ry'])} {state['ry']:+5.2f}     M4 (Phai-Truoc): {state['w4']:+6.2f}",
-                f"  D-Pad: {state['dpad']} | L2: {state['l2']:3d} | R2: {state['r2']:3d} | Phim: {state['last_btn']}",
-                f"  RAW: {state['raw_hex'][:40]}",
+                f"  D-Pad: {state['dpad']} | L2: {state['l2']:3d} | R2: {state['r2']:3d} | Phim vua bam: {state['last_btn']}",
                 "=" * 72,
                 "  * Can Trai / D-Pad: Tien / Lui / Truot Ngang | Can Phai X: Xoay Tai Cho",
-                "  * X: DUNG KHAN CAP | Y: QUY DAO TRON (0x04)  | A: VE HOME | B: RESET TAM",
+                "  * X: DUNG KHAN CAP | Y: QUY DAO TRON (0x04)  | A: VE HOME | B: RESET",
                 "=" * 72
             ]
             sys.stdout.write("\n".join(lines) + "\n")
@@ -461,63 +432,110 @@ async def hud_loop():
 
 
 async def main():
-    try:
-        if os.path.exists("/tmp/gamesir_raw.log"):
-            os.remove("/tmp/gamesir_raw.log")
-    except Exception:
-        pass
-
+    is_daemon = ("--daemon" in sys.argv) or (not sys.stdout.isatty())
     asyncio.create_task(control_tx_loop())
-    asyncio.create_task(hud_loop())
+    if not is_daemon:
+        asyncio.create_task(hud_loop())
     target_addr = "C6:86:A1:05:51:FC"
+
+    # Chinh thong so BLE kernel khớp voi yeu cau cua GameSir T1d (interval 8..16, timeout 400)
+    # giup tranh loi 0x3e (Connection Failed to be Established) do xung dot Wi-Fi 2.4GHz
+    subprocess.run(
+        [
+            "sudo",
+            "-n",
+            "sh",
+            "-c",
+            "echo 8 > /sys/kernel/debug/bluetooth/hci0/conn_min_interval; "
+            "echo 16 > /sys/kernel/debug/bluetooth/hci0/conn_max_interval; "
+            "echo 400 > /sys/kernel/debug/bluetooth/hci0/supervision_timeout",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    def match_gamesir(device, adv):
+        d_name = (device.name or (adv.local_name if adv else "") or "").strip().lower()
+        return (
+            device.address.lower() == target_addr.lower()
+            or "51fc" in d_name
+            or "gamesir" in d_name
+        )
+
+    if is_daemon:
+        print("[GameSir Daemon] Dang chay ngam cho ket noi BLE...", flush=True)
 
     while True:
         target_device = None
         try:
-            devices = await BleakScanner.discover(timeout=3.0)
-            for d in devices:
-                d_name = (d.name or "").strip()
-                if target_addr.lower() == d.address.lower() or "51fc" in d_name.lower() or "gamesir" in d_name.lower():
-                    target_device = d
-                    break
+            target_device = await BleakScanner.find_device_by_filter(
+                match_gamesir, timeout=3.0
+            )
         except Exception as e:
-            state["device_name"] = f"Loi quet BLE: {e}"
-            await asyncio.sleep(1.5)
+            state["device_name"] = f"Loi quet BLE: {repr(e)}"
+            if "InProgress" in repr(e):
+                subprocess.run(
+                    ["bluetoothctl", "scan", "off"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            await asyncio.sleep(1.0)
             continue
 
         if not target_device:
             state["connected"] = False
-            state["device_name"] = "Dang cho tay cam (Hay bat nguon GameSir T1d)..."
-            await asyncio.sleep(1.0)
+            state["device_name"] = "Dang cho tay cam (Hay bat nguon GameSir T1d - 4 den nhap nhay)..."
+            await asyncio.sleep(0.5)
             continue
 
-        state["device_name"] = f"{target_device.name} ({target_device.address})"
+        state["device_name"] = f"Dang ket noi {target_device.name} ({target_device.address})..."
         try:
-            async with BleakClient(target_device.address, timeout=8.0) as client:
+            # Khong xoa GATT cache de ket noi tuc thi; timeout=20.0 cho lan dau luu cache
+            async with BleakClient(target_device, timeout=20.0) as client:
                 state["connected"] = True
-                state["calibrated"] = False
+                state["device_name"] = f"{target_device.name} ({target_device.address})"
                 state["is_driving"] = False
                 state["lx"] = state["ly"] = state["rx"] = state["ry"] = 0.0
                 state["motion_text"] = "DA KET NOI - DUNG YEN (STOP)"
                 send_udp_frame(0x01, 0, 0, 0, 0, 0, 0, 0)
                 await client.start_notify(CHARACTERISTIC_UUID, on_ble_notification)
+                if is_daemon:
+                    print(f"[GameSir Daemon] DA KET NOI: {target_device.name} ({target_device.address})", flush=True)
 
                 while client.is_connected:
                     await asyncio.sleep(0.2)
 
+                if is_daemon:
+                    print("[GameSir Daemon] Tay cam da ngat ket noi. Dang cho ket noi lai...", flush=True)
+
         except Exception as e:
             state["connected"] = False
-            state["calibrated"] = False
             state["is_driving"] = False
             state["lx"] = state["ly"] = state["rx"] = state["ry"] = 0.0
-            state["device_name"] = f"Mat ket noi ({e}). Dang ket noi lai..."
+            state["device_name"] = f"Thử lại kết nối ({type(e).__name__})..."
             send_udp_frame(0x01, 0, 0, 0, 0, 0, 0, 0)
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(0.5)
 
 
 if __name__ == "__main__":
+    interactive = sys.stdout.isatty() and ("--daemon" not in sys.argv)
+    if interactive:
+        # Tam dung service ngam khi nguoi dung mo giao dien HUD tren terminal
+        subprocess.run(
+            ["sudo", "-n", "systemctl", "stop", "gamesir.service"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         send_udp_frame(0x01, 0, 0, 0, 0, 0, 0, 0)
-        print("\nDa dung chuong trinh & phanh xe an toan.")
+        print("\nDa dung giao dien HUD & phanh xe an toan.")
+    finally:
+        if interactive:
+            subprocess.run(
+                ["sudo", "-n", "systemctl", "start", "gamesir.service"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            print("Da bat lai dich vu chay ngam gamesir.service.")

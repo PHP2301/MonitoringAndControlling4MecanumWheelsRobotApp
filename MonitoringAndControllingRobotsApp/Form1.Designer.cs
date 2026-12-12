@@ -1312,7 +1312,7 @@ namespace MonitoringAndControllingRobotsApp
             this.txtCameraIp.Name = "txtCameraIp";
             this.txtCameraIp.Size = new System.Drawing.Size(141, 24);
             this.txtCameraIp.TabIndex = 73;
-            this.txtCameraIp.Text = "192.168.2.80";
+            this.txtCameraIp.Text = "192.168.2.93";
             // 
             // AppForm
             // 

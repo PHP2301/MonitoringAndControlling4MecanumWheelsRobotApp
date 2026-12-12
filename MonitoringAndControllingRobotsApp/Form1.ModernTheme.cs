@@ -73,7 +73,12 @@ namespace MonitoringAndControllingRobotsApp
             DpadLeft,
             DpadRight,
             DpadTurnLeft,
-            DpadTurnRight
+            DpadTurnRight,
+            GimbalLeft,
+            GimbalUp,
+            GimbalDown,
+            GimbalRight,
+            GimbalCenter
         }
 
         private readonly Dictionary<Button, ModernBtnRole> _btnRoles = new Dictionary<Button, ModernBtnRole>();
@@ -119,12 +124,14 @@ namespace MonitoringAndControllingRobotsApp
         private Label _lblW1Caption, _lblW2Caption, _lblW3Caption, _lblW4Caption;
         private ModernPillInputContainer _w1InputPill, _w2InputPill, _w3InputPill, _w4InputPill;
         private ModernSpeedSlider _speedSlider;
+        private Label _lblGimbalTitle;
 
         // Auto / Camera Controls
         private ModernPillInputContainer _camModePill;
         private ModernPillInputContainer _camIpPill;
         private Button _btnAutoToggle;
         private Button _btnAutoHold;
+        private Button _btnAutoRecenterGimbal;
         private Label _lblAutoStatus;
         private bool _isAutoModeActive = false;
         private Label _lblVxCaption, _lblVyCaption, _lblWCaption, _lblXCaption, _lblYCaption, _lblThetaCaption;
@@ -328,9 +335,9 @@ namespace MonitoringAndControllingRobotsApp
             _topHeaderCard.Controls.Add(_lblAppSubtitle);
 
             // Mode Navigation Segmented Buttons (Giám sát / Điều khiển / Tổng quan)
-            _btnModeMonitoring = CreateModeNavButton("📊 Giám sát (F1)", FunctionalMode.Monitoring);
-            _btnModeControlling = CreateModeNavButton("🕹️ Điều khiển (F2)", FunctionalMode.Controlling);
-            _btnModeOverview = CreateModeNavButton("⚡ Tổng quan (F3)", FunctionalMode.Overview);
+            _btnModeMonitoring = CreateModeNavButton("Giám sát (F1)", FunctionalMode.Monitoring);
+            _btnModeControlling = CreateModeNavButton("Điều khiển (F2)", FunctionalMode.Controlling);
+            _btnModeOverview = CreateModeNavButton("Tổng quan (F3)", FunctionalMode.Overview);
             _topHeaderCard.Controls.Add(_btnModeMonitoring);
             _topHeaderCard.Controls.Add(_btnModeControlling);
             _topHeaderCard.Controls.Add(_btnModeOverview);
@@ -386,14 +393,40 @@ namespace MonitoringAndControllingRobotsApp
             DisconnectButton.Text = "Disconnect";
             RegisterModernButton(DisconnectButton, ModernBtnRole.OutlineWhite);
 
-            // Status Badge Pill
-            _statusPillBadge = new ModernStatusPill { StatusText = "• Ready" };
+            // Status Badge Pill (UDP 5001 Green/Red theo timeout 1.8s)
+            _statusPillBadge = new ModernStatusPill
+            {
+                StatusText = "• UDP: Mất tín hiệu",
+                PillBackColor = DangerRedSoft,
+                PillTextColor = DangerRed
+            };
             _topHeaderCard.Controls.Add(_statusPillBadge);
+
+            // Pi Bluetooth Status Pill (0x22: hci0_up & scanning) — nhấn để mở tab Gimbal & BLE
+            _piBtPillBadge = new ModernStatusPill
+            {
+                StatusText = "• BT Pi: Chưa rõ",
+                PillBackColor = PillBgSoft,
+                PillTextColor = TextMuted,
+                Cursor = Cursors.Hand
+            };
+            _piBtPillBadge.Click += (s, e) => SwitchModernTab(4);
+            _topHeaderCard.Controls.Add(_piBtPillBadge);
+
+            // Cảnh báo đỏ E-STOP (0x22 ADAPTER_FLAGS bit2)
+            _eStopPillBadge = new ModernStatusPill
+            {
+                StatusText = "⚠ E-STOP ACTIVE",
+                PillBackColor = DangerRed,
+                PillTextColor = Color.White,
+                Visible = false
+            };
+            _topHeaderCard.Controls.Add(_eStopPillBadge);
 
             // Gamepad Badge Pill
             _gamepadPillBadge = new ModernStatusPill
             {
-                StatusText = "🎮 No Gamepad",
+                StatusText = "• No Gamepad",
                 PillBackColor = PillBgSoft,
                 PillTextColor = TextMuted
             };
@@ -402,7 +435,7 @@ namespace MonitoringAndControllingRobotsApp
             // Mock Sim Badge Pill (QA Engineer)
             _mockSimBadge = new ModernStatusPill
             {
-                StatusText = "🧪 Mock (M)",
+                StatusText = "• Mock (M)",
                 PillBackColor = PillBgSoft,
                 PillTextColor = TextMuted,
                 Cursor = Cursors.Hand
@@ -413,7 +446,7 @@ namespace MonitoringAndControllingRobotsApp
             // Reduced Motion Badge Pill (Motion Specialist)
             _motionBadge = new ModernStatusPill
             {
-                StatusText = "💨 Motion (R)",
+                StatusText = "• Motion (R)",
                 PillBackColor = PillBgSoft,
                 PillTextColor = TechBlue,
                 Cursor = Cursors.Hand
@@ -446,6 +479,10 @@ namespace MonitoringAndControllingRobotsApp
         public void SwitchFunctionalMode(FunctionalMode mode, bool instant = false)
         {
             if (_targetMode == mode && !_isTransitioning) return;
+            if (_gimbalController != null && _gimbalController.IsVelocityActive)
+            {
+                _gimbalController.StopMotion(true);
+            }
 
             _targetMode = mode;
             UpdateModeNavButtonsVisual();
@@ -504,7 +541,7 @@ namespace MonitoringAndControllingRobotsApp
             _isReducedMotion = !_isReducedMotion;
             if (_motionBadge != null)
             {
-                _motionBadge.StatusText = _isReducedMotion ? "🚫 Static (R)" : "💨 Motion (R)";
+                _motionBadge.StatusText = _isReducedMotion ? "• Static (R)" : "• Motion (R)";
                 _motionBadge.PillBackColor = _isReducedMotion ? WarningAmberSoft : PillBgSoft;
                 _motionBadge.PillTextColor = _isReducedMotion ? WarningAmber : TechBlue;
                 _motionBadge.Invalidate();
@@ -520,7 +557,7 @@ namespace MonitoringAndControllingRobotsApp
                 _mockTimer.Start();
                 if (_mockSimBadge != null)
                 {
-                    _mockSimBadge.StatusText = "🧪 Mocking ON";
+                    _mockSimBadge.StatusText = "• Mocking ON";
                     _mockSimBadge.PillBackColor = SuccessGreenSoft;
                     _mockSimBadge.PillTextColor = SuccessGreen;
                     _mockSimBadge.Invalidate();
@@ -532,7 +569,7 @@ namespace MonitoringAndControllingRobotsApp
                 _mockTimer.Stop();
                 if (_mockSimBadge != null)
                 {
-                    _mockSimBadge.StatusText = "🧪 Mock (M)";
+                    _mockSimBadge.StatusText = "• Mock (M)";
                     _mockSimBadge.PillBackColor = PillBgSoft;
                     _mockSimBadge.PillTextColor = TextMuted;
                     _mockSimBadge.Invalidate();
@@ -740,11 +777,13 @@ namespace MonitoringAndControllingRobotsApp
             _tabBtnPos = CreateTabPillButton("Position Analysis", 1);
             _tabBtnVelRobot = CreateTabPillButton("Velocity Robot", 2);
             _tabBtnVelMotors = CreateTabPillButton("Velocity Motors", 3);
+            _tabBtnGimbalBle = CreateTabPillButton("Gimbal & BLE (5001)", 4);
 
             _leftGraphCard.Controls.Add(_tabBtnMain);
             _leftGraphCard.Controls.Add(_tabBtnPos);
             _leftGraphCard.Controls.Add(_tabBtnVelRobot);
             _leftGraphCard.Controls.Add(_tabBtnVelMotors);
+            _leftGraphCard.Controls.Add(_tabBtnGimbalBle);
 
             _plotHostPanel = new Panel
             {
@@ -754,7 +793,11 @@ namespace MonitoringAndControllingRobotsApp
             };
             _leftGraphCard.Controls.Add(_plotHostPanel);
 
-            // Gắn các biểu đồ vào _plotHostPanel
+            // Gắn các biểu đồ + Panel Gimbal & BLE vào _plotHostPanel
+            BuildGimbalBleTabPanel();
+            _gimbalBlePanel.Parent = _plotHostPanel;
+            _gimbalBlePanel.Dock = DockStyle.Fill;
+            _gimbalBlePanel.Visible = false;
             tableLayoutPanel1.Parent = _plotHostPanel;
             tableLayoutPanel1.Dock = DockStyle.Fill;
             tableLayoutPanel1.Visible = true;
@@ -794,24 +837,35 @@ namespace MonitoringAndControllingRobotsApp
 
         private void SwitchModernTab(int idx)
         {
+            if (_activeTabIndex == 4 && idx != 4 && _gimbalController != null && _gimbalController.IsVelocityActive)
+            {
+                _gimbalController.StopMotion(true);
+            }
+
             _activeTabIndex = idx;
-            if (tabControl1.TabCount > idx)
+            if (idx < 4 && tabControl1.TabCount > idx)
                 tabControl1.SelectedIndex = idx;
 
             _btnRoles[_tabBtnMain] = idx == 0 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
             _btnRoles[_tabBtnPos] = idx == 1 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
             _btnRoles[_tabBtnVelRobot] = idx == 2 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
             _btnRoles[_tabBtnVelMotors] = idx == 3 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
+            if (_tabBtnGimbalBle != null)
+                _btnRoles[_tabBtnGimbalBle] = idx == 4 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
 
             _tabBtnMain.Invalidate();
             _tabBtnPos.Invalidate();
             _tabBtnVelRobot.Invalidate();
             _tabBtnVelMotors.Invalidate();
+            _tabBtnGimbalBle?.Invalidate();
 
             tableLayoutPanel1.Visible = (idx == 0);
             tableLayoutPanel6.Visible = (idx == 1);
             tableLayoutPanel4.Visible = (idx == 2);
             tableLayoutPanel3.Visible = (idx == 3);
+            if (_gimbalBlePanel != null) _gimbalBlePanel.Visible = (idx == 4);
+            if (checkTrajectoryAutoScale != null) checkTrajectoryAutoScale.Visible = (idx == 0);
+            if (idx == 4) RefreshGimbalBleUi();
         }
 
         private void StyleScottPlotCharts()
@@ -904,7 +958,7 @@ namespace MonitoringAndControllingRobotsApp
             {
                 CornerRadius = 18,
                 HeaderTitle = "BUỒNG LÁI ĐIỀU KHIỂN (COCKPIT)",
-                HeaderSubtitle = "Mecanum 4WD & E-Stop"
+                HeaderSubtitle = "Mecanum 4WD & Gimbal RS 3 Mini"
             };
             this.Controls.Add(_manualCard);
 
@@ -965,6 +1019,59 @@ namespace MonitoringAndControllingRobotsApp
                 SetW3TextBox.Text = valStr;
                 SetW4TextBox.Text = valStr;
             };
+
+            // Cụm điều khiển Gimbal RS 3 Mini
+            _lblGimbalTitle = new Label
+            {
+                Parent = _manualCard,
+                Text = "Gimbal:",
+                ForeColor = TextHeading,
+                Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
+                AutoSize = true
+            };
+
+            if (_btnGimbalLeft != null)
+            {
+                _btnGimbalLeft.Parent = _manualCard;
+                _btnGimbalLeft.Text = "";
+                RegisterModernButton(_btnGimbalLeft, ModernBtnRole.GimbalLeft);
+                new ToolTip().SetToolTip(_btnGimbalLeft, "Gimbal: Pan Trái");
+            }
+            if (_btnGimbalUp != null)
+            {
+                _btnGimbalUp.Parent = _manualCard;
+                _btnGimbalUp.Text = "";
+                RegisterModernButton(_btnGimbalUp, ModernBtnRole.GimbalUp);
+                new ToolTip().SetToolTip(_btnGimbalUp, "Gimbal: Tilt Lên");
+            }
+            if (_btnGimbalDown != null)
+            {
+                _btnGimbalDown.Parent = _manualCard;
+                _btnGimbalDown.Text = "";
+                RegisterModernButton(_btnGimbalDown, ModernBtnRole.GimbalDown);
+                new ToolTip().SetToolTip(_btnGimbalDown, "Gimbal: Tilt Xuống");
+            }
+            if (_btnGimbalRight != null)
+            {
+                _btnGimbalRight.Parent = _manualCard;
+                _btnGimbalRight.Text = "";
+                RegisterModernButton(_btnGimbalRight, ModernBtnRole.GimbalRight);
+                new ToolTip().SetToolTip(_btnGimbalRight, "Gimbal: Pan Phải");
+            }
+            if (_btnGimbalCenter != null)
+            {
+                _btnGimbalCenter.Parent = _manualCard;
+                _btnGimbalCenter.Text = "";
+                RegisterModernButton(_btnGimbalCenter, ModernBtnRole.GimbalCenter);
+                new ToolTip().SetToolTip(_btnGimbalCenter, "Căn giữa Gimbal RS 3 Mini (Center / Recenter)");
+            }
+            if (_btnGimbalMode != null)
+            {
+                _btnGimbalMode.Parent = _manualCard;
+                _btnGimbalMode.Font = new Font("Segoe UI", 8.5f, FontStyle.Bold);
+                RegisterModernButton(_btnGimbalMode, ModernBtnRole.OutlineWhite);
+                new ToolTip().SetToolTip(_btnGimbalMode, "Chế độ xoay Gimbal: PF (Pan Follow) / PTF (Pan-Tilt Follow) / FPV");
+            }
         }
 
         // =========================================================================
@@ -991,7 +1098,7 @@ namespace MonitoringAndControllingRobotsApp
             RegisterModernButton(ReturnHomeButton, ModernBtnRole.OutlineWhite);
 
             EmergencyStopButton.Parent = _autoCard;
-            EmergencyStopButton.Text = "🛑 E-STOP (Space)";
+            EmergencyStopButton.Text = "E-STOP (Space)";
             RegisterModernButton(EmergencyStopButton, ModernBtnRole.DangerRed);
 
             // Row 2 Camera Source & IP
@@ -1032,7 +1139,7 @@ namespace MonitoringAndControllingRobotsApp
             RegisterModernButton(StopRecordVideoButton, ModernBtnRole.OutlineWhite);
 
             // Row 5 Auto & Hold
-            _btnAutoToggle = new Button { Parent = _autoCard, Text = "🤖 TỰ HÀNH" };
+            _btnAutoToggle = new Button { Parent = _autoCard, Text = "TỰ HÀNH" };
             _btnAutoToggle.Click += (s, e) =>
             {
                 _isAutoModeActive = !_isAutoModeActive;
@@ -1041,7 +1148,7 @@ namespace MonitoringAndControllingRobotsApp
             };
             RegisterModernButton(_btnAutoToggle, ModernBtnRole.OutlineWhite);
 
-            _btnAutoHold = new Button { Parent = _autoCard, Text = "🛡️ GIỮ BÁM ĐUỔI" };
+            _btnAutoHold = new Button { Parent = _autoCard, Text = "GIỮ BÁM ĐUỔI" };
             _btnAutoHold.MouseDown += (s, e) =>
             {
                 SendButtonSyncEvent("AUTO_HOLD", "DOWN");
@@ -1055,6 +1162,8 @@ namespace MonitoringAndControllingRobotsApp
                 _btnAutoHold.Invalidate();
             };
             RegisterModernButton(_btnAutoHold, ModernBtnRole.PrimaryBlue);
+
+            _btnAutoRecenterGimbal = null;
 
             _lblAutoStatus = new Label
             {
@@ -1107,8 +1216,8 @@ namespace MonitoringAndControllingRobotsApp
             int totalW = this.ClientSize.Width;
             int totalH = this.ClientSize.Height;
 
-            // 1. Top Header Bar (Co giãn 1 hàng hoặc 2 hàng phân khu khi thiếu chiều rộng)
-            bool isNarrowHeader = (totalW < 1540);
+            // 1. Top Header Bar (Co giãn 1 hàng trên màn rộng >=1780px hoặc 2 hàng phân khu trên 1366x768 / 125%-150% DPI)
+            bool isNarrowHeader = (totalW < 1780);
             int topBarH = isNarrowHeader ? 86 : 74;
             _topHeaderCard.SetBounds(pad, pad, totalW - pad * 2, topBarH);
             LayoutTopHeaderBar(_topHeaderCard.Width, topBarH);
@@ -1298,7 +1407,7 @@ namespace MonitoringAndControllingRobotsApp
 
         private void LayoutTopHeaderBar(int w, int h)
         {
-            bool isNarrow = (w < 1540);
+            bool isNarrow = (w < 1780);
             UpdateModernStatusPill();
             UpdateModernGamepadPill();
 
@@ -1372,6 +1481,19 @@ namespace MonitoringAndControllingRobotsApp
 
                 _statusPillBadge.Location = new Point(cx, r2Y);
                 _statusPillBadge.Height = pillH;
+                cx += _statusPillBadge.Width + 6;
+
+                if (_piBtPillBadge != null)
+                {
+                    _piBtPillBadge.Location = new Point(cx, r2Y);
+                    _piBtPillBadge.Height = pillH;
+                    cx += _piBtPillBadge.Width + 6;
+                }
+                if (_eStopPillBadge != null)
+                {
+                    _eStopPillBadge.Location = new Point(cx, r2Y);
+                    _eStopPillBadge.Height = pillH;
+                }
             }
             else
             {
@@ -1423,6 +1545,20 @@ namespace MonitoringAndControllingRobotsApp
                 _statusPillBadge.Height = 30;
                 x += _statusPillBadge.Width + 6;
 
+                if (_piBtPillBadge != null)
+                {
+                    _piBtPillBadge.Location = new Point(x, cy - 15);
+                    _piBtPillBadge.Height = 30;
+                    x += _piBtPillBadge.Width + 6;
+                }
+
+                if (_eStopPillBadge != null && _eStopPillBadge.Visible)
+                {
+                    _eStopPillBadge.Location = new Point(x, cy - 15);
+                    _eStopPillBadge.Height = 30;
+                    x += _eStopPillBadge.Width + 6;
+                }
+
                 if (_gamepadPillBadge != null)
                 {
                     _gamepadPillBadge.Location = new Point(x, cy - 15);
@@ -1450,21 +1586,28 @@ namespace MonitoringAndControllingRobotsApp
         {
             int tabY = 12;
             int tabH = 30;
-            int tx = 16;
+            int tx = 14;
 
-            int[] tabWidths = { 108, 145, 135, 145 };
-            Button[] tabs = { _tabBtnMain, _tabBtnPos, _tabBtnVelRobot, _tabBtnVelMotors };
+            int[] tabWidths = { 96, 122, 114, 118, 148 };
+            Button[] tabs = { _tabBtnMain, _tabBtnPos, _tabBtnVelRobot, _tabBtnVelMotors, _tabBtnGimbalBle };
+            int totalReq = 0;
+            for (int i = 0; i < tabWidths.Length; i++) totalReq += tabWidths[i];
+            int availTabsW = Math.Max(300, w - 28 - (tabs.Length - 1) * 5);
+            float scale = totalReq > availTabsW ? (float)availTabsW / totalReq : 1.0f;
+
             for (int i = 0; i < tabs.Length; i++)
             {
-                tabs[i].SetBounds(tx, tabY, tabWidths[i], tabH);
-                tx += tabWidths[i] + 6;
+                if (tabs[i] == null) continue;
+                int bw = Math.Max(68, (int)(tabWidths[i] * scale));
+                tabs[i].SetBounds(tx, tabY, bw, tabH);
+                tx += bw + 5;
             }
 
             int autoScaleH = 22;
             checkTrajectoryAutoScale.Location = new Point(24, h - autoScaleH - 8);
 
             int plotTop = tabY + tabH + 8;
-            int plotH = Math.Max(100, checkTrajectoryAutoScale.Top - plotTop - 4);
+            int plotH = Math.Max(100, (_activeTabIndex == 4 ? (h - plotTop - 10) : (checkTrajectoryAutoScale.Top - plotTop - 4)));
             _plotHostPanel.SetBounds(10, plotTop, w - 20, plotH);
         }
 
@@ -1572,10 +1715,52 @@ namespace MonitoringAndControllingRobotsApp
             PositionInnerTextBox(SetW4TextBox, _w4InputPill);
 
             int btnY = Math.Min(h - btnH - 8, r2BoxY + inputH + 8);
-            int setW = 60;
-            int resetW = 68;
+            int setW = 58;
+            int resetW = 66;
             SetMotorButton.SetBounds(w - padX - setW, btnY, setW, btnH);
             ResetButton.SetBounds(SetMotorButton.Left - 6 - resetW, btnY, resetW, btnH);
+
+            // Cụm điều khiển Gimbal RS 3 Mini (Nằm gọn gàng bên trái nút Reset, không đè nút Mode)
+            if (_lblGimbalTitle != null && _btnGimbalCenter != null)
+            {
+                int maxGimbalW = ResetButton.Left - rightX - 8;
+                int centerW = 32;
+                int modeW = 42;
+                int gDirW = Math.Max(22, Math.Min(26, (maxGimbalW - _lblGimbalTitle.Width - centerW - modeW - 24) / 4));
+
+                int gx = rightX;
+                _lblGimbalTitle.Location = new Point(gx, btnY + (btnH - _lblGimbalTitle.Height) / 2);
+                gx += _lblGimbalTitle.Width + 4;
+
+                if (_btnGimbalLeft != null)
+                {
+                    _btnGimbalLeft.SetBounds(gx, btnY, gDirW, btnH);
+                    gx += gDirW + 3;
+                }
+                if (_btnGimbalUp != null)
+                {
+                    _btnGimbalUp.SetBounds(gx, btnY, gDirW, btnH);
+                    gx += gDirW + 3;
+                }
+                if (_btnGimbalDown != null)
+                {
+                    _btnGimbalDown.SetBounds(gx, btnY, gDirW, btnH);
+                    gx += gDirW + 3;
+                }
+                if (_btnGimbalRight != null)
+                {
+                    _btnGimbalRight.SetBounds(gx, btnY, gDirW, btnH);
+                    gx += gDirW + 4;
+                }
+
+                _btnGimbalCenter.SetBounds(gx, btnY, centerW, btnH);
+                gx += centerW + 4;
+
+                if (_btnGimbalMode != null)
+                {
+                    _btnGimbalMode.SetBounds(gx, btnY, modeW, btnH);
+                }
+            }
         }
 
         private void LayoutAutoCard(int w, int h)
@@ -1635,10 +1820,10 @@ namespace MonitoringAndControllingRobotsApp
                 _lblAutoStatus.Location = new Point(padX, 26);
             }
 
-            // Row 5: Auto & Hold
+            // Row 5: Auto Toggle & Auto Hold
             int ry4 = ry3 + leftRowH + leftRowGap;
             _btnAutoToggle.SetBounds(padX, ry4, btn2W, leftRowH);
-            _btnAutoHold.SetBounds(padX + btn2W + btnGap, ry4, leftW - btn2W - btnGap, leftRowH);
+            _btnAutoHold.SetBounds(padX + btn2W + btnGap, ry4, leftW - (btn2W + btnGap), leftRowH);
 
             // Right 3x2 Grid for Setpoints
             int colGap = 8;
@@ -1676,6 +1861,14 @@ namespace MonitoringAndControllingRobotsApp
             PositionInnerTextBox(Theta_dTextBox, _thetaInputPill);
         }
 
+        public void TriggerRecenterGimbal()
+        {
+            if (_btnGimbalCenter != null) FlashButtonClicked(_btnGimbalCenter, BTN_BLUE_COLOR);
+            SendButtonSyncEvent("GIMBAL_RECENTER", "CLICK");
+            _gimbalController?.SendOneShot(UdpGimbalBleProtocol.GimbalCmdRecenter);
+            LabelAnnouncement.Text = "Gimbal UDP 5001: Gửi lệnh Recenter (0x02)...";
+        }
+
         // =========================================================================
         // 7. STATUS BADGE & AUTO MODE UPDATES
         // =========================================================================
@@ -1686,14 +1879,14 @@ namespace MonitoringAndControllingRobotsApp
 
             if (_isControllerConnected)
             {
-                string txt = $"🎮 Gamepad ON ({maxGamepadSpeed:F1})";
+                string txt = $"• Gamepad ON ({maxGamepadSpeed:F1})";
                 _gamepadPillBadge.StatusText = txt;
                 _gamepadPillBadge.PillBackColor = SuccessGreenSoft;
                 _gamepadPillBadge.PillTextColor = SuccessGreen;
             }
             else
             {
-                _gamepadPillBadge.StatusText = "🎮 No Gamepad";
+                _gamepadPillBadge.StatusText = "• No Gamepad";
                 _gamepadPillBadge.PillBackColor = PillBgSoft;
                 _gamepadPillBadge.PillTextColor = TextMuted;
             }
@@ -1713,32 +1906,24 @@ namespace MonitoringAndControllingRobotsApp
                 return;
             }
 
-            string rawText = LabelAnnouncement.Text;
-            Color rawColor = LabelAnnouncement.ForeColor;
-
-            if (rawText.Contains("Connected") || rawText.Contains("Thành công") || rawColor == Color.Green)
+            bool udpAlive = IsUdpLinkAlive(NowTickMs());
+            if (udpAlive)
             {
-                _statusPillBadge.StatusText = "• Connected (40Hz)";
+                _statusPillBadge.StatusText = "• UDP 5001: Online";
                 _statusPillBadge.PillBackColor = SuccessGreenSoft;
                 _statusPillBadge.PillTextColor = SuccessGreen;
             }
-            else if (rawText.Contains("Failed") || rawText.Contains("Disconnected") || rawColor == Color.Red)
+            else if (isConnected)
             {
-                _statusPillBadge.StatusText = "• Disconnected";
+                _statusPillBadge.StatusText = "• UDP: Quá hạn (>1.8s)";
                 _statusPillBadge.PillBackColor = DangerRedSoft;
                 _statusPillBadge.PillTextColor = DangerRed;
             }
-            else if (rawText.Contains("Scanning") || rawColor == Color.Blue || rawColor == Color.FromArgb(0, 102, 255))
-            {
-                _statusPillBadge.StatusText = "• Scanning IP...";
-                _statusPillBadge.PillBackColor = Color.FromArgb(224, 234, 248);
-                _statusPillBadge.PillTextColor = PrimaryBlue;
-            }
             else
             {
-                _statusPillBadge.StatusText = "• Ready";
-                _statusPillBadge.PillBackColor = SuccessGreenSoft;
-                _statusPillBadge.PillTextColor = SuccessGreen;
+                _statusPillBadge.StatusText = "• UDP: Ngắt kết nối";
+                _statusPillBadge.PillBackColor = DangerRedSoft;
+                _statusPillBadge.PillTextColor = DangerRed;
             }
             _statusPillBadge.Invalidate();
         }
@@ -1748,7 +1933,7 @@ namespace MonitoringAndControllingRobotsApp
             _isAutoModeActive = isAuto;
             if (_btnAutoToggle != null)
             {
-                _btnAutoToggle.Text = isAuto ? "🤖 AUTO ON" : "🤖 TỰ HÀNH";
+                _btnAutoToggle.Text = isAuto ? "AUTO ON" : "TỰ HÀNH";
                 _btnRoles[_btnAutoToggle] = isAuto ? ModernBtnRole.PrimaryBlue : ModernBtnRole.OutlineWhite;
                 _btnAutoToggle.Invalidate();
             }
@@ -1848,7 +2033,9 @@ namespace MonitoringAndControllingRobotsApp
                                    btn.BackColor == BTN_AMBER_COLOR;
 
             bool isDpad = role >= ModernBtnRole.DpadUp && role <= ModernBtnRole.DpadTurnRight;
-            int radius = isDpad ? 12 : Math.Max(10, (btn.Height - 2) / 2);
+            bool isGimbalDir = role >= ModernBtnRole.GimbalLeft && role <= ModernBtnRole.GimbalRight;
+            bool isGimbalCenter = role == ModernBtnRole.GimbalCenter;
+            int radius = (isDpad || isGimbalDir || isGimbalCenter) ? 10 : Math.Max(10, (btn.Height - 2) / 2);
 
             // Tactile Inset Feedback: lõm 1px khi nhấn chuột
             int pressOffset = isPressed ? 1 : 0;
@@ -1874,6 +2061,7 @@ namespace MonitoringAndControllingRobotsApp
                 switch (role)
                 {
                     case ModernBtnRole.PrimaryBlue:
+                    case ModernBtnRole.GimbalCenter:
                     case ModernBtnRole.TabActive:
                     case ModernBtnRole.ModeNavActive:
                         fillColor = isPressed ? TechBlueActive : (isHovered ? TechBlueHover : TechBlue);
@@ -1896,11 +2084,15 @@ namespace MonitoringAndControllingRobotsApp
                         textColor = TextHeading;
                         break;
 
+                    case ModernBtnRole.GimbalLeft:
+                    case ModernBtnRole.GimbalUp:
+                    case ModernBtnRole.GimbalDown:
+                    case ModernBtnRole.GimbalRight:
                     case ModernBtnRole.OutlineWhite:
                     default:
-                        fillColor = isHovered ? Color.FromArgb(241, 245, 249) : CardSurface;
-                        borderColor = isHovered ? TechBlue : PillBorderColor;
-                        textColor = TextHeading;
+                        fillColor = (isGimbalDir && isPressed) ? Color.FromArgb(224, 238, 255) : (isHovered ? Color.FromArgb(241, 245, 249) : CardSurface);
+                        borderColor = (isHovered || (isGimbalDir && isPressed)) ? TechBlue : PillBorderColor;
+                        textColor = (btn == _btnGimbalMode) ? TechBlue : TextHeading;
                         break;
                 }
             }
@@ -1928,6 +2120,18 @@ namespace MonitoringAndControllingRobotsApp
                 Color iconColor = isHeldOrFlashed || isPressed ? Color.White : TechBlue;
                 Rectangle iconBounds = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height);
                 DrawDpadVectorIcon(g, iconBounds, role, iconColor);
+            }
+            else if (isGimbalDir)
+            {
+                Color iconColor = isHeldOrFlashed ? Color.White : TechBlue;
+                Rectangle iconBounds = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height);
+                DrawGimbalVectorArrow(g, iconBounds, role, iconColor);
+            }
+            else if (isGimbalCenter)
+            {
+                Color iconColor = Color.White;
+                Rectangle iconBounds = new Rectangle(rect.X, rect.Y, rect.Width, rect.Height);
+                DrawGimbalCenterIcon(g, iconBounds, iconColor);
             }
             else
             {
@@ -1970,20 +2174,108 @@ namespace MonitoringAndControllingRobotsApp
                         pts = new PointF[] { new PointF(cx + s, cy), new PointF(cx - s * 0.7f, cy - s * 0.9f), new PointF(cx - s * 0.7f, cy + s * 0.9f) };
                         break;
                     case ModernBtnRole.DpadTurnLeft:
-                        g.DrawArc(pen, cx - s, cy - s, s * 2, s * 2, 60, 240);
-                        PointF[] arrowL = { new PointF(cx - s - 3, cy - 2), new PointF(cx - s + 5, cy - 7), new PointF(cx - s + 4, cy + 3) };
+                    {
+                        float r = Math.Min(bounds.Width, bounds.Height) * 0.26f;
+                        float cyOffset = cy + 1.2f;
+                        using (var turnPen = new Pen(color, 3.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                        {
+                            g.DrawArc(turnPen, cx - r, cyOffset - r, r * 2, r * 2, 110f, -200f);
+                        }
+                        float tipX = cx - r * 0.60f;
+                        float tipY = cyOffset - r;
+                        PointF[] arrowL = {
+                            new PointF(tipX, tipY),
+                            new PointF(tipX + 7.5f, tipY - 5.5f),
+                            new PointF(tipX + 7.5f, tipY + 5.5f)
+                        };
                         g.FillPolygon(brush, arrowL);
                         return;
+                    }
                     case ModernBtnRole.DpadTurnRight:
-                        g.DrawArc(pen, cx - s, cy - s, s * 2, s * 2, -120, -240);
-                        PointF[] arrowR = { new PointF(cx + s + 3, cy - 2), new PointF(cx + s - 5, cy - 7), new PointF(cx + s - 4, cy + 3) };
+                    {
+                        float r = Math.Min(bounds.Width, bounds.Height) * 0.26f;
+                        float cyOffset = cy + 1.2f;
+                        using (var turnPen = new Pen(color, 3.2f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                        {
+                            g.DrawArc(turnPen, cx - r, cyOffset - r, r * 2, r * 2, 70f, 200f);
+                        }
+                        float tipX = cx + r * 0.60f;
+                        float tipY = cyOffset - r;
+                        PointF[] arrowR = {
+                            new PointF(tipX, tipY),
+                            new PointF(tipX - 7.5f, tipY - 5.5f),
+                            new PointF(tipX - 7.5f, tipY + 5.5f)
+                        };
                         g.FillPolygon(brush, arrowR);
                         return;
+                    }
                 }
                 if (pts != null)
                 {
                     g.FillPolygon(brush, pts);
                 }
+            }
+        }
+
+        private void DrawGimbalVectorArrow(Graphics g, Rectangle bounds, ModernBtnRole role, Color color)
+        {
+            float cx = bounds.X + bounds.Width / 2f;
+            float cy = bounds.Y + bounds.Height / 2f;
+            float s = 5.5f;
+
+            using (var brush = new SolidBrush(color))
+            {
+                PointF[] pts = null;
+                switch (role)
+                {
+                    case ModernBtnRole.GimbalLeft:
+                        pts = new PointF[] {
+                            new PointF(cx - s, cy),
+                            new PointF(cx + s * 0.75f, cy - s * 0.85f),
+                            new PointF(cx + s * 0.75f, cy + s * 0.85f)
+                        };
+                        break;
+                    case ModernBtnRole.GimbalUp:
+                        pts = new PointF[] {
+                            new PointF(cx, cy - s),
+                            new PointF(cx - s * 0.85f, cy + s * 0.75f),
+                            new PointF(cx + s * 0.85f, cy + s * 0.75f)
+                        };
+                        break;
+                    case ModernBtnRole.GimbalDown:
+                        pts = new PointF[] {
+                            new PointF(cx, cy + s),
+                            new PointF(cx - s * 0.85f, cy - s * 0.75f),
+                            new PointF(cx + s * 0.85f, cy - s * 0.75f)
+                        };
+                        break;
+                    case ModernBtnRole.GimbalRight:
+                        pts = new PointF[] {
+                            new PointF(cx + s, cy),
+                            new PointF(cx - s * 0.75f, cy - s * 0.85f),
+                            new PointF(cx - s * 0.75f, cy + s * 0.85f)
+                        };
+                        break;
+                }
+                if (pts != null)
+                {
+                    g.FillPolygon(brush, pts);
+                }
+            }
+        }
+
+        private void DrawGimbalCenterIcon(Graphics g, Rectangle bounds, Color color)
+        {
+            float cx = bounds.X + bounds.Width / 2f;
+            float cy = bounds.Y + bounds.Height / 2f;
+            float r = 6.2f;
+            float dotR = 2.4f;
+
+            using (var pen = new Pen(color, 1.8f))
+            using (var brush = new SolidBrush(color))
+            {
+                g.DrawEllipse(pen, cx - r, cy - r, r * 2, r * 2);
+                g.FillEllipse(brush, cx - dotR, cy - dotR, dotR * 2, dotR * 2);
             }
         }
 
@@ -2305,7 +2597,7 @@ namespace MonitoringAndControllingRobotsApp
                 // Left Caption
                 using (var textBrush = new SolidBrush(TextHeading))
                 {
-                    g.DrawString("⚡ Tốc độ (Speed):", this.Font, textBrush, new PointF(2, 9));
+                    g.DrawString("Tốc độ (Speed):", this.Font, textBrush, new PointF(2, 9));
                 }
 
                 // Track geometry

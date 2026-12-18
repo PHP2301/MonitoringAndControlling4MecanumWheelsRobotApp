@@ -154,6 +154,13 @@
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
     <Compile Include="UdpGimbalBleProtocol.cs" />
+    <Compile Include="FilmSessionClient.cs" />
+    <Compile Include="RemoteMediaGalleryControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="DualVideoAndDiagnosticsControl.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
     <Compile Include="Form1.Designer.cs">
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>

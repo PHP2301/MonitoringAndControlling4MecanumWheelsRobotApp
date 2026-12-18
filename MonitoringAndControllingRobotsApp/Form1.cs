@@ -583,6 +583,12 @@ namespace MonitoringAndControllingRobotsApp
 
             if (isDown)
             {
+                if (_filmSession != null && !_filmSession.PermitsMotion())
+                {
+                    LabelAnnouncement.Text = "Chưa có quyền Operator (Lease v1): Không thể xoay Gimbal!";
+                    _filmSession.LogEvent("CommandRejected", "Local Gimbal MOVE_VEL blocked (no lease)");
+                    return;
+                }
                 _gimbalController?.SetVelocity(pan, tilt, 0f);
                 LabelAnnouncement.Text = $"Gimbal UDP 5001: Đang xoay ({btnId.Replace("GIMBAL_", "")})...";
             }
@@ -1530,6 +1536,9 @@ namespace MonitoringAndControllingRobotsApp
                 txSeqCount = 0;      // Reset lại sequence gửi
 
                 TimerSend.Start();   // Bắt đầu dội dữ liệu xuống Pi
+                _filmSession?.OnTransportConnected($"{serverIPString}:{port}");
+                _dualVideoControl?.SetDefaultStreamUrls(txtCameraIp?.Text, serverIPString);
+                _galleryControl?.SetDefaultStreamerIp(txtCameraIp?.Text);
 
 
 
@@ -1564,6 +1573,7 @@ namespace MonitoringAndControllingRobotsApp
         {
             // Hủy vòng lặp MOVE_VEL trước và gửi 1 gói STOP cuối nếu đang xoay trước khi đóng socket
             ResetUdpLinkAndGimbalState(true);
+            _filmSession?.OnTransportDisconnected("User disconnected");
 
             isConnected = false;
 
@@ -1622,7 +1632,15 @@ namespace MonitoringAndControllingRobotsApp
 
                     byte[] data = result.Buffer;
 
-
+                    // 0) Kênh Lease v1 / Mode / Framing / LiDAR JSON trên UDP 5001
+                    if (data.Length >= 2 && data[0] == (byte)'{')
+                    {
+                        if (_filmSession != null && _filmSession.OnJsonPacket(data))
+                        {
+                            MarkValidUdpLinkPacket(NowTickMs());
+                        }
+                        continue;
+                    }
 
                     // 1) Phân loại Telemetry xe 86B theo chiều dài + STX/ETX + CRC16(83) (byte [1] là SEQ)
                     if (data.Length == 86 && data[0] == 0xAA && data[85] == 0x55)
@@ -1662,6 +1680,7 @@ namespace MonitoringAndControllingRobotsApp
                         {
 
                             int missingCount = Math.Min(diff, 256);
+                            _filmSession?.RecordTelemetrySeqStats(1, missingCount);
 
                             for (int i = 0; i < missingCount; i++)
 
@@ -1677,7 +1696,7 @@ namespace MonitoringAndControllingRobotsApp
 
                         }
 
-                        else if (diff == 0) { expectedSeq = (ushort)((seq + 1) % 65536); }
+                        else if (diff == 0) { expectedSeq = (ushort)((seq + 1) % 65536); _filmSession?.RecordTelemetrySeqStats(1, 0); }
 
 
 
@@ -1888,6 +1907,10 @@ namespace MonitoringAndControllingRobotsApp
                 if (_permissionMode == ControlPermissionMode.Viewer && _burstPacketsRemaining <= 0) return;
 
                 if (!_isLocalDrivingActive && _burstPacketsRemaining <= 0) return;
+
+                // Bảo vệ Lease v1: chặn mọi lệnh chạy khi chưa có quyền Operator (NHƯNG KHÔNG BAO GIỜ chặn STOP 0x01 / 0x0E)
+                bool isStopCommand = (state_run == 0x01 || state_run == 0x0E);
+                if (!isStopCommand && _filmSession != null && !_filmSession.PermitsMotion()) return;
 
                 if (_burstPacketsRemaining > 0) _burstPacketsRemaining--;
 
@@ -3772,6 +3795,9 @@ namespace MonitoringAndControllingRobotsApp
         private void Form1_FormClosing(object sender, FormClosingEventArgs e)
         {
             ResetUdpLinkAndGimbalState(true);
+            _filmSession?.Dispose();
+            _galleryControl?.Dispose();
+            _dualVideoControl?.Dispose();
             _gimbalBleUiTimer?.Stop();
             _gimbalBleUiTimer?.Dispose();
             _gimbalController?.Dispose();

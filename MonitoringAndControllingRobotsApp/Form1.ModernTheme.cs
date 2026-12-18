@@ -778,12 +778,16 @@ namespace MonitoringAndControllingRobotsApp
             _tabBtnVelRobot = CreateTabPillButton("Velocity Robot", 2);
             _tabBtnVelMotors = CreateTabPillButton("Velocity Motors", 3);
             _tabBtnGimbalBle = CreateTabPillButton("Gimbal & BLE (5001)", 4);
+            _tabBtnGallery = CreateTabPillButton("Gallery", 5);
+            _tabBtnDualVideo = CreateTabPillButton("Video & Mạng", 6);
 
             _leftGraphCard.Controls.Add(_tabBtnMain);
             _leftGraphCard.Controls.Add(_tabBtnPos);
             _leftGraphCard.Controls.Add(_tabBtnVelRobot);
             _leftGraphCard.Controls.Add(_tabBtnVelMotors);
             _leftGraphCard.Controls.Add(_tabBtnGimbalBle);
+            _leftGraphCard.Controls.Add(_tabBtnGallery);
+            _leftGraphCard.Controls.Add(_tabBtnDualVideo);
 
             _plotHostPanel = new Panel
             {
@@ -793,11 +797,21 @@ namespace MonitoringAndControllingRobotsApp
             };
             _leftGraphCard.Controls.Add(_plotHostPanel);
 
-            // Gắn các biểu đồ + Panel Gimbal & BLE vào _plotHostPanel
+            // Gắn các biểu đồ + Panel Gimbal & BLE + Gallery + Dual Video vào _plotHostPanel
             BuildGimbalBleTabPanel();
             _gimbalBlePanel.Parent = _plotHostPanel;
             _gimbalBlePanel.Dock = DockStyle.Fill;
             _gimbalBlePanel.Visible = false;
+
+            _galleryControl = new RemoteMediaGalleryControl((t, d) => _filmSession?.LogEvent(t, d));
+            _galleryControl.Parent = _plotHostPanel;
+            _galleryControl.Dock = DockStyle.Fill;
+            _galleryControl.Visible = false;
+
+            _dualVideoControl = new DualVideoAndDiagnosticsControl(_filmSession);
+            _dualVideoControl.Parent = _plotHostPanel;
+            _dualVideoControl.Dock = DockStyle.Fill;
+            _dualVideoControl.Visible = false;
             tableLayoutPanel1.Parent = _plotHostPanel;
             tableLayoutPanel1.Dock = DockStyle.Fill;
             tableLayoutPanel1.Visible = true;
@@ -852,20 +866,29 @@ namespace MonitoringAndControllingRobotsApp
             _btnRoles[_tabBtnVelMotors] = idx == 3 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
             if (_tabBtnGimbalBle != null)
                 _btnRoles[_tabBtnGimbalBle] = idx == 4 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
+            if (_tabBtnGallery != null)
+                _btnRoles[_tabBtnGallery] = idx == 5 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
+            if (_tabBtnDualVideo != null)
+                _btnRoles[_tabBtnDualVideo] = idx == 6 ? ModernBtnRole.TabActive : ModernBtnRole.TabInactive;
 
             _tabBtnMain.Invalidate();
             _tabBtnPos.Invalidate();
             _tabBtnVelRobot.Invalidate();
             _tabBtnVelMotors.Invalidate();
             _tabBtnGimbalBle?.Invalidate();
+            _tabBtnGallery?.Invalidate();
+            _tabBtnDualVideo?.Invalidate();
 
             tableLayoutPanel1.Visible = (idx == 0);
             tableLayoutPanel6.Visible = (idx == 1);
             tableLayoutPanel4.Visible = (idx == 2);
             tableLayoutPanel3.Visible = (idx == 3);
             if (_gimbalBlePanel != null) _gimbalBlePanel.Visible = (idx == 4);
+            if (_galleryControl != null) _galleryControl.Visible = (idx == 5);
+            if (_dualVideoControl != null) _dualVideoControl.Visible = (idx == 6);
             if (checkTrajectoryAutoScale != null) checkTrajectoryAutoScale.Visible = (idx == 0);
             if (idx == 4) RefreshGimbalBleUi();
+            if (idx >= 4) LayoutLeftGraphCard(_leftGraphCard.Width, _leftGraphCard.Height);
         }
 
         private void StyleScottPlotCharts()
@@ -1588,26 +1611,26 @@ namespace MonitoringAndControllingRobotsApp
             int tabH = 30;
             int tx = 14;
 
-            int[] tabWidths = { 96, 122, 114, 118, 148 };
-            Button[] tabs = { _tabBtnMain, _tabBtnPos, _tabBtnVelRobot, _tabBtnVelMotors, _tabBtnGimbalBle };
+            int[] tabWidths = { 88, 108, 102, 104, 126, 74, 104 };
+            Button[] tabs = { _tabBtnMain, _tabBtnPos, _tabBtnVelRobot, _tabBtnVelMotors, _tabBtnGimbalBle, _tabBtnGallery, _tabBtnDualVideo };
             int totalReq = 0;
             for (int i = 0; i < tabWidths.Length; i++) totalReq += tabWidths[i];
-            int availTabsW = Math.Max(300, w - 28 - (tabs.Length - 1) * 5);
+            int availTabsW = Math.Max(300, w - 28 - (tabs.Length - 1) * 4);
             float scale = totalReq > availTabsW ? (float)availTabsW / totalReq : 1.0f;
 
             for (int i = 0; i < tabs.Length; i++)
             {
                 if (tabs[i] == null) continue;
-                int bw = Math.Max(68, (int)(tabWidths[i] * scale));
+                int bw = Math.Max(56, (int)(tabWidths[i] * scale));
                 tabs[i].SetBounds(tx, tabY, bw, tabH);
-                tx += bw + 5;
+                tx += bw + 4;
             }
 
             int autoScaleH = 22;
             checkTrajectoryAutoScale.Location = new Point(24, h - autoScaleH - 8);
 
             int plotTop = tabY + tabH + 8;
-            int plotH = Math.Max(100, (_activeTabIndex == 4 ? (h - plotTop - 10) : (checkTrajectoryAutoScale.Top - plotTop - 4)));
+            int plotH = Math.Max(100, (_activeTabIndex >= 4 ? (h - plotTop - 10) : (checkTrajectoryAutoScale.Top - plotTop - 4)));
             _plotHostPanel.SetBounds(10, plotTop, w - 20, plotH);
         }
 

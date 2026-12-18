@@ -14,6 +14,11 @@ namespace MonitoringAndControllingRobotsApp
         // =========================================================================
 
         private GimbalUdpController _gimbalController;
+        private FilmSessionClient _filmSession;
+        private Button _tabBtnGallery;
+        private Button _tabBtnDualVideo;
+        private RemoteMediaGalleryControl _galleryControl;
+        private DualVideoAndDiagnosticsControl _dualVideoControl;
         private readonly object _udpLinkStateLock = new object();
         private long _lastValidUdpLinkMs = 0; // Cập nhật CHỈ khi 86B hoặc 0x22 hợp lệ CRC
         private GimbalTelemetryFrame _latestGimbalTelemetry;
@@ -45,6 +50,11 @@ namespace MonitoringAndControllingRobotsApp
 
         private void InitGimbalBleUdpSubsystem()
         {
+            _filmSession = new FilmSessionClient(
+                () => isConnected && udpClient != null && serverEndPoint != null,
+                SendUdpRawBytes
+            );
+
             _gimbalController = new GimbalUdpController(
                 () => isConnected && udpClient != null && serverEndPoint != null,
                 SendUdpRawBytes
@@ -428,6 +438,12 @@ namespace MonitoringAndControllingRobotsApp
             btn.MouseDown += (s, e) =>
             {
                 if (e.Button != MouseButtons.Left) return;
+                if (_filmSession != null && !_filmSession.PermitsMotion())
+                {
+                    LabelAnnouncement.Text = "Chưa có quyền Operator (Lease v1): Chặn xoay Gimbal!";
+                    _filmSession.LogEvent("CommandRejected", "Gimbal Hold blocked (no lease)");
+                    return;
+                }
                 isPressed = true;
                 btn.BackColor = TechBlue;
                 btn.ForeColor = Color.White;
